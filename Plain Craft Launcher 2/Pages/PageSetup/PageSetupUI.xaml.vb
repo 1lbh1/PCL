@@ -30,6 +30,21 @@ Public Class PageSetupUI
 
         If BuildType = BuildTypes.Release Then PanLauncherHide.Visibility = Visibility.Visible
 
+        '自用版改动：主题全部解锁（去掉隐藏主题的遮挡与禁用，不再要求赞助）
+        For Each Control In PanLauncherTheme.Children
+            If TypeOf Control Is MyRadioBox Then
+                Dim Radio As MyRadioBox = CType(Control, MyRadioBox)
+                Radio.IsEnabled = True
+                Radio.Opacity = 1
+            End If
+        Next
+        PanLauncherHide.Visibility = Visibility.Collapsed
+        RadioLauncherTheme5Gray.Visibility = Visibility.Collapsed
+        LabLauncherTheme5Unlock.Visibility = Visibility.Collapsed
+        LabLauncherTheme8Copy.Visibility = Visibility.Collapsed
+        LabLauncherTheme9Copy.Visibility = Visibility.Collapsed
+        LabLauncherTheme11Click.Visibility = Visibility.Collapsed
+
         '设置解锁
         If Not RadioLauncherTheme8.IsEnabled Then LabLauncherTheme8Copy.ToolTip = $"累积赞助达到 ¥23.33 后，在爱发电私信发送【土豆 {Identify}】以解锁。" & vbCrLf & "右键打开赞助页面，如果觉得 PCL 做得还不错就支持一下吧 =w=！"
         RadioLauncherTheme8.ToolTip = $"累积赞助达到 ¥23.33 后，在爱发电私信发送【土豆 {Identify}】以解锁"

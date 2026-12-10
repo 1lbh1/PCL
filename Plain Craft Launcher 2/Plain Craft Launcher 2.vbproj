@@ -913,19 +913,25 @@
     <None Include="Resources\lwjgl-unsafe-agent.jar" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\MeloongCore\Shared\MeloongCore.csproj">
-      <Project>{d22bbf3c-2177-0208-4e29-8466aa41ac6f}</Project>
-      <Name>MeloongCore</Name>
-    </ProjectReference>
-    <ProjectReference Include="..\MeloongCore\Wpf\MeloongCore.Wpf.csproj">
-      <Project>{2dffe2a0-1101-816b-d240-f644b2d74a68}</Project>
-      <Name>MeloongCore.Wpf</Name>
-    </ProjectReference>
-    <ProjectReference Include="..\PCLCS\PCLCS.csproj">
-      <Project>{32de4aaf-f4d6-42c5-9604-19236de96c69}</Project>
-      <Name>PCLCS</Name>
+    <Reference Include="MeloongCore">
+      <HintPath>..\MeloongCore\Shared\bin\MeloongCore.dll</HintPath>
+    </Reference>
+    <Reference Include="MeloongCore.Wpf">
+      <HintPath>..\MeloongCore\Wpf\bin\MeloongCore.Wpf.dll</HintPath>
+    </Reference>
+    <Reference Include="PCLCS">
+      <HintPath>..\PCLCS\bin\PCLCS.dll</HintPath>
       <Private>True</Private>
-    </ProjectReference>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="mscorlib"><HintPath>$(FrameworkPathOverride)mscorlib.dll</HintPath></Reference>
+    <Reference Include="Microsoft.VisualBasic"><HintPath>$(FrameworkPathOverride)Microsoft.VisualBasic.dll</HintPath></Reference>
+    <Reference Include="netstandard">
+      <HintPath>$(UserProfile)\.nuget\packages\microsoft.netframework.referenceassemblies.net48\1.0.3\build\.NETFramework\v4.8\Facades\netstandard.dll</HintPath>
+    </Reference>
+    <KnownReferencePaths Include="$(UserProfile)\.nuget\packages\netstandard.library\2.0.3\build\netstandard2.0\ref\" Condition="Exists('$(UserProfile)\.nuget\packages\netstandard.library\2.0.3\build\netstandard2.0\ref\')" />
+    <KnownReferencePaths Include="$(UserProfile)\.nuget\packages\netstandard.library\2.0.3\build\netstandard2.0\ref\Facades\" Condition="Exists('$(UserProfile)\.nuget\packages\netstandard.library\2.0.3\build\netstandard2.0\ref\Facades\')" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\PCLCS\bin\PCLCS.dll">
@@ -951,4 +957,7 @@
 
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.VisualBasic.targets" />
+  <Import Project="$(MSBuildSdksPath)\Microsoft.NET.Sdk.WindowsDesktop\targets\Microsoft.WinFX.targets" Condition="Exists('$(MSBuildSdksPath)\Microsoft.NET.Sdk.WindowsDesktop\targets\Microsoft.WinFX.targets')" />
 </Project>
+
+

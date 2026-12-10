@@ -42,6 +42,10 @@
                                     x:Name="BtnAboutUpdate" />
                 </Grid>
             </local:MyCard>
+            <local:MyCard Margin="0,0,0,15" Title="第三方声明">
+                <TextBlock Margin="25,40,25,16" TextWrapping="Wrap" LineHeight="24" FontSize="13"
+                           Text="本启动器为第三方基于 PCL 开源仓储独立进行的二次创作，与 PCL 官方无关。遵循《PCL 分发有限许可》与《PCL 存储库合理使用指南》，LICENCE 文件随附于程序目录，不提供任何与 PCL 赞助解锁类似的功能。" />
+            </local:MyCard>
             <local:MyCard Margin="0,0,0,15" Title="特别鸣谢">
                 <Grid Margin="21,40,21,16">
                     <Grid.RowDefinitions>
