@@ -133,19 +133,38 @@ Public Class PageOtherStore
         End Select
     End Function
 
+    ''' <summary>
+    ''' 列表里的一项资源。
+    ''' </summary>
+    Private Class StoreItem
+        Public Folder As String
+        Public FileName As String
+        Public FileSize As Long
+        Public Display As String
+        Public Meta As JObject
+    End Class
+
     Private Sub RefreshList()
         Try
-            Dim All As New List(Of String)
+            Dim Items As New List(Of StoreItem)
             For Each Folder As String In {"mods", "modpacks", "datapacks", "resourcepacks", "shaders"}
                 Try
                     Dim Resp As String = Request("GET", $"https://api.github.com/repos/{StoreRepo}/contents/{Folder}?ref={StoreBranch}", Nothing)
                     Dim Arr As JArray = JArray.Parse(Resp)
-                    For Each Item As JToken In Arr
-                        Dim Name As String = If(Item("name")?.ToString, "")
+                    For Each Token As JToken In Arr
+                        Dim Name As String = If(Token("name")?.ToString, "")
                         If Name = ".gitkeep" OrElse Name = "" Then Continue For
                         If Name.EndsWithF(".info.json") Then Continue For
-                        Dim Size As Long = If(Item("size")?.ToObject(Of Long), 0)
-                        All.Add($"{Name}　·　{CategoryName(Folder)}　·　{Math.Round(Size / 1024 / 1024, 1)} MB")
+                        Dim It As New StoreItem With {
+                            .Folder = Folder,
+                            .FileName = Name,
+                            .FileSize = If(Token("size")?.ToObject(Of Long), 0)
+                        }
+                        It.Meta = GetMeta(Folder, Name)
+                        Dim Extra As String = ""
+                        If It.Meta IsNot Nothing Then Extra = $"　·　MC {If(It.Meta("mc")?.ToString, "?")}　·　{If(It.Meta("loader")?.ToString, "?")}"
+                        It.Display = $"{Name}　·　{CategoryName(Folder)}　·　{Math.Round(It.FileSize / 1024 / 1024, 1)} MB{Extra}"
+                        Items.Add(It)
                     Next
                 Catch ex As Exception
                     Logger.Warn(ex, $"读取资源目录失败：{Folder}")
@@ -153,21 +172,146 @@ Public Class PageOtherStore
             Next
             RunInUi(Sub()
                         PanList.Children.Clear()
-                        LabListEmpty.Visibility = If(All.Count = 0, Visibility.Visible, Visibility.Collapsed)
-                        For Each Line As String In All
+                        LabListEmpty.Visibility = If(Items.Count = 0, Visibility.Visible, Visibility.Collapsed)
+                        For Each It As StoreItem In Items
+                            Dim Row As New Grid
+                            Row.ColumnDefinitions.Add(New ColumnDefinition With {.Width = New GridLength(1, GridUnitType.Star)})
+                            Row.ColumnDefinitions.Add(New ColumnDefinition With {.Width = GridLength.Auto})
                             Dim Block As New TextBlock With {
-                                .Text = Line,
+                                .Text = It.Display,
                                 .FontSize = 12.5,
-                                .Margin = New Thickness(0, 4, 0, 4),
-                                .TextWrapping = TextWrapping.Wrap
+                                .Margin = New Thickness(0, 6, 8, 6),
+                                .TextWrapping = TextWrapping.Wrap,
+                                .VerticalAlignment = VerticalAlignment.Center
                             }
-                            PanList.Children.Add(Block)
+                            Grid.SetColumn(Block, 0)
+                            Row.Children.Add(Block)
+                            If It.Meta IsNot Nothing Then
+                                Dim Btn As New MyButton With {
+                                    .Text = "安装",
+                                    .Padding = New Thickness(13, 3, 13, 3),
+                                    .VerticalAlignment = VerticalAlignment.Center
+                                }
+                                AddHandler Btn.Click, Sub(sender As Object, args As Object) InstallItem(It)
+                                Grid.SetColumn(Btn, 1)
+                                Row.Children.Add(Btn)
+                            End If
+                            PanList.Children.Add(Row)
                         Next
                     End Sub)
         Catch ex As Exception
             Logger.Warn(ex, "刷新资源列表失败")
         End Try
     End Sub
+
+    ''' <summary>
+    ''' 读取某个资源旁边记录的信息文件。
+    ''' </summary>
+    Private Function GetMeta(Folder As String, FileName As String) As JObject
+        Try
+            Dim Text As String = Request("GET", $"https://api.github.com/repos/{StoreRepo}/contents/{Folder}/{FileName}.info.json?ref={StoreBranch}", Nothing)
+            Dim O As JObject = JObject.Parse(Text)
+            If O("content") Is Nothing Then Return Nothing
+            Dim Base64 As String = O("content").ToString.Replace(vbLf, "").Replace(vbCr, "")
+            Return JObject.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(Base64)))
+        Catch
+            Return Nothing
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 安装资源：本机有对应版本就直接装进去，没有就问要不要自动下载一个。
+    ''' </summary>
+    Private Sub InstallItem(It As StoreItem)
+        Dim McText As String = If(It.Meta Is Nothing, "", If(It.Meta("mc")?.ToString, "")).Trim
+        Dim Loader As String = If(It.Meta Is Nothing, "", If(It.Meta("loader")?.ToString, "")).Trim.Replace("（无加载器）", "")
+        If McText = "" OrElse Loader = "" Then
+            Hint("这个资源没有记录 MC 版本或加载器，没法自动安装", HintType.Red)
+            Return
+        End If
+        Dim McVers As List(Of String) = McText.Split(","c).Select(Function(S) S.Trim).Where(Function(S) S <> "").ToList()
+        If McVers.Count = 0 Then Return
+        LabLog.Text = $"正在查找本机可用的 {McText}（{Loader}）版本……"
+        RunInNewThread(
+        Sub()
+            Dim Target As McInstance = Nothing
+            Try
+                If McInstanceListLoader.State <> LoadState.Finished Then McInstanceListLoader.Start()
+                For Each Pair In McInstanceList
+                    If Pair.Key = McInstanceCardType.Error Then Continue For
+                    For Each Inst As McInstance In Pair.Value
+                        Try
+                            If Loader <> "原版" AndAlso Not LoaderNameOfState(Inst.State) = Loader Then Continue For
+                            If Not Inst.IsLoaded Then Inst.Load()
+                            Dim Vanilla As String = Inst.Version.Vanilla.ToString
+                            If McVers.Any(Function(V) Vanilla.StartsWithF(V)) Then
+                                Target = Inst
+                                Exit For
+                            End If
+                        Catch ex As Exception
+                            Continue For
+                        End Try
+                    Next
+                    If Target IsNot Nothing Then Exit For
+                Next
+            Catch ex As Exception
+                Logger.Warn(ex, "查找本机版本失败")
+            End Try
+
+            If Target IsNot Nothing Then
+                RunInUi(Sub() LabLog.Text = $"找到本机版本 {Target.Name}，正在下载资源……")
+                Try
+                    Dim Tmp As String = IO.Path.Combine(IO.Path.GetTempPath(), "PCLStore_" & It.FileName)
+                    Dim Url As String = $"https://raw.githubusercontent.com/{StoreRepo}/{StoreBranch}/{It.Folder}/{Uri.EscapeDataString(It.FileName)}"
+                    Using Wc As New Net.WebClient()
+                        Wc.DownloadFile(Url, Tmp)
+                    End Using
+                    Dim SubFolder As String = If(It.Folder = "resourcepacks", "resourcepacks\", If(It.Folder = "shaders", "shaderpacks\", "mods\"))
+                    Dim DestDir As String = Target.PathIndie & SubFolder
+                    If Not IO.Directory.Exists(DestDir) Then IO.Directory.CreateDirectory(DestDir)
+                    IO.File.Copy(Tmp, IO.Path.Combine(DestDir, It.FileName), True)
+                    RunInUi(Sub()
+                                LabLog.Text = $"已安装到 {Target.Name}：{It.FileName}，重启游戏后生效。"
+                                Hint("安装完成", HintType.Green)
+                            End Sub)
+                Catch ex As Exception
+                    Logger.Warn(ex, "安装资源失败")
+                    RunInUi(Sub() LabLog.Text = "安装失败：" & ex.Message)
+                End Try
+                Return
+            End If
+
+            '本机没有对应版本
+            RunInUi(
+            Sub()
+                Dim Ask As String = $"本机没有找到 {McText}（{Loader}）的版本。" & vbCrLf & vbCrLf &
+                                    $"是否自动下载一个 {McVers(0)} 的 {Loader} 版本？" & vbCrLf &
+                                    "确认后会跳到下载页并自动填好版本名，装好后回来点安装即可。"
+                If MyMsgBox(Ask, "缺少对应版本", "自动下载", "取消") <> 1 Then Return
+                PageDownloadInstall.VersionWaitingSelect = McVers(0)
+                FrmMain.PageChange(FormMain.PageType.Download, FormMain.PageSubType.DownloadInstall)
+                Hint($"已切到下载页，请在加载器里选 {Loader}", Log:=False)
+            End Sub)
+        End Sub, "StoreInstall")
+    End Sub
+
+    ''' <summary>
+    ''' 把版本的加载器种类换成上传时填的名字。
+    ''' </summary>
+    Private Shared Function LoaderNameOfState(State As McInstance.McInstanceState) As String
+        Select Case State
+            Case McInstance.McInstanceState.Fabric
+                Return "Fabric"
+            Case McInstance.McInstanceState.Forge
+                Return "Forge"
+            Case McInstance.McInstanceState.NeoForge
+                Return "NeoForge"
+            Case McInstance.McInstanceState.LiteLoader
+                Return "LiteLoader"
+            Case Else
+                Return "原版"
+        End Select
+    End Function
 
 #End Region
 
