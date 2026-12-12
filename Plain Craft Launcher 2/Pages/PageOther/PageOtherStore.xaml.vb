@@ -236,7 +236,15 @@ Public Class PageOtherStore
         Sub()
             Dim Target As McInstance = Nothing
             Try
-                If McInstanceListLoader.State <> LoadState.Finished Then McInstanceListLoader.Start()
+                '等版本列表真正加载完再比对，否则会误判成"本机没有"
+                If McInstanceListLoader.State <> LoadState.Finished Then
+                    McInstanceListForceRefresh = True
+                    McInstanceListLoader.Start()
+                    For Wait As Integer = 0 To 120
+                        Threading.Thread.Sleep(500)
+                        If McInstanceListLoader.State = LoadState.Finished OrElse McInstanceListLoader.State = LoadState.Failed Then Exit For
+                    Next
+                End If
                 For Each Pair In McInstanceList
                     If Pair.Key = McInstanceCardType.Error Then Continue For
                     For Each Inst As McInstance In Pair.Value
@@ -244,7 +252,7 @@ Public Class PageOtherStore
                             If Loader <> "原版" AndAlso Not LoaderNameOfState(Inst.State) = Loader Then Continue For
                             If Not Inst.IsLoaded Then Inst.Load()
                             Dim Vanilla As String = Inst.Version.Vanilla.ToString
-                            If McVers.Any(Function(V) Vanilla.StartsWithF(V)) Then
+                            If McVers.Any(Function(V) Vanilla = V OrElse Vanilla.StartsWithF(V & ".") OrElse V.StartsWithF(Vanilla & ".")) Then
                                 Target = Inst
                                 Exit For
                             End If
@@ -281,9 +289,13 @@ Public Class PageOtherStore
                 Return
             End If
 
-            '本机没有对应版本：Fabric / 原版 直接全自动装，其他加载器先跳到下载页手动选
+            '本机没有对应版本：先问一次，点取消就记住，以后不再弹
+            Dim Choice As Integer = 0
+            RunInUi(Sub() Choice = AskInstallVersion(McText, McVers(0), Loader))
+            If Choice <> 1 Then Return
+
             If Loader = "Fabric" OrElse Loader = "原版" Then
-                RunInUi(Sub() LabLog.Text = $"本机没有 {McVers(0)}（{Loader}），正在自动下载并安装这个版本……")
+                RunInUi(Sub() LabLog.Text = $"正在自动下载并安装 {McVers(0)}（{Loader}）……")
                 Try
                     AutoInstallWithVersion(It, McVers(0), Loader)
                 Catch ex As Exception
@@ -295,16 +307,34 @@ Public Class PageOtherStore
 
             RunInUi(
             Sub()
-                Dim Ask As String = $"本机没有找到 {McText}（{Loader}）的版本。" & vbCrLf & vbCrLf &
-                                    $"是否自动下载一个 {McVers(0)} 的 {Loader} 版本？" & vbCrLf &
-                                    "确认后会跳到下载页并自动填好版本名，装好后回来点安装即可。"
-                If MyMsgBox(Ask, "缺少对应版本", "自动下载", "取消") <> 1 Then Return
                 PageDownloadInstall.VersionWaitingSelect = McVers(0)
                 FrmMain.PageChange(FormMain.PageType.Download, FormMain.PageSubType.DownloadInstall)
                 Hint($"已切到下载页，请在加载器里选 {Loader}", Log:=False)
             End Sub)
         End Sub, "StoreInstall")
     End Sub
+
+    ''' <summary>
+    ''' 询问是否自动下载缺少的版本。返回 1 = 继续，2 = 不做（并记住不再询问）。
+    ''' </summary>
+    Private Function AskInstallVersion(McText As String, McVer As String, Loader As String) As Integer
+        Dim Key As String = McText & "|" & Loader
+        Dim Declined As New List(Of String)
+        Dim Raw As String = Settings.Get(Of String)("StoreDeclineList")
+        If Not String.IsNullOrEmpty(Raw) Then Declined.AddRange(Raw.Split("¨"))
+        If Declined.Contains(Key) Then
+            Hint($"你之前选了不再自动下载 {McText}（{Loader}），要装的话请到下载页手动安装。", HintType.Red)
+            Return 2
+        End If
+        Dim Ask As String = $"本机没有 {McVer}（{Loader}）的版本。" & vbCrLf & vbCrLf &
+                            $"点「自动下载」会立刻开始下载安装 {McVer} 的 {Loader} 版本，装好自动把这个资源放进去。" & vbCrLf &
+                            "点「取消」以后不再为这个版本提示。"
+        If MyMsgBox(Ask, "缺少对应版本", "自动下载", "取消，以后不再询问") = 1 Then Return 1
+        Declined.Add(Key)
+        Settings.Set("StoreDeclineList", Declined.Join("¨"c))
+        Hint("已记住：以后不再询问这个版本", Log:=False)
+        Return 2
+    End Function
 
     Private Shared Function NetGetText(Url As String) As String
         Using Wc As New Net.WebClient()
