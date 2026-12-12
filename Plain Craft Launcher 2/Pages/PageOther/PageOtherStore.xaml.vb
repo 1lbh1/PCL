@@ -281,7 +281,18 @@ Public Class PageOtherStore
                 Return
             End If
 
-            '本机没有对应版本
+            '本机没有对应版本：Fabric / 原版 直接全自动装，其他加载器先跳到下载页手动选
+            If Loader = "Fabric" OrElse Loader = "原版" Then
+                RunInUi(Sub() LabLog.Text = $"本机没有 {McVers(0)}（{Loader}），正在自动下载并安装这个版本……")
+                Try
+                    AutoInstallWithVersion(It, McVers(0), Loader)
+                Catch ex As Exception
+                    Logger.Warn(ex, "自动安装版本失败")
+                    RunInUi(Sub() LabLog.Text = "自动安装版本失败：" & ex.Message)
+                End Try
+                Return
+            End If
+
             RunInUi(
             Sub()
                 Dim Ask As String = $"本机没有找到 {McText}（{Loader}）的版本。" & vbCrLf & vbCrLf &
@@ -293,6 +304,79 @@ Public Class PageOtherStore
                 Hint($"已切到下载页，请在加载器里选 {Loader}", Log:=False)
             End Sub)
         End Sub, "StoreInstall")
+    End Sub
+
+    Private Shared Function NetGetText(Url As String) As String
+        Using Wc As New Net.WebClient()
+            Wc.Encoding = Encoding.UTF8
+            Wc.Headers.Add("User-Agent", "PCL-Store")
+            Return Wc.DownloadString(Url)
+        End Using
+    End Function
+
+    ''' <summary>
+    ''' 全自动：先把对应的 MC 版本装好，再把资源放进这个版本的对应文件夹。
+    ''' </summary>
+    Private Sub AutoInstallWithVersion(It As StoreItem, McVer As String, Loader As String)
+        '1. 取原版版本信息
+        Dim Manifest As JObject = JObject.Parse(NetGetText("https://launchermeta.mojang.com/mc/game/version_manifest_v2.json"))
+        Dim Entry As JObject = Nothing
+        For Each Token As JToken In Manifest("versions")
+            If Token("id").ToString = McVer Then
+                Entry = Token
+                Exit For
+            End If
+        Next
+        If Entry Is Nothing Then Throw New Exception($"Mojang 版本列表里找不到 {McVer}")
+        '2. 取加载器版本
+        Dim Loaders As New Dictionary(Of ModLoaders, String)
+        If Loader = "Fabric" Then
+            Dim Fab As JArray = JArray.Parse(NetGetText($"https://meta.fabricmc.net/v2/versions/loader/{McVer}"))
+            If Fab.Count = 0 Then Throw New Exception($"Fabric 没有支持 {McVer} 的加载器")
+            Loaders(ModLoaders.Fabric) = Fab(0)("loader")("version").ToString
+            Logger.Info($"自动安装：Fabric 加载器版本 {Loaders(ModLoaders.Fabric)}")
+        End If
+        '3. 版本名（重名就往后加序号）
+        Dim BaseName As String = McVer & If(Loader = "原版", "", "-" & Loader)
+        Dim NewName As String = BaseName
+        Dim Folder As String = McFolderSelected & "versions\" & NewName & "\"
+        Dim Index As Integer = 2
+        While IO.File.Exists(Folder & NewName & ".json")
+            NewName = BaseName & "-" & Index
+            Folder = McFolderSelected & "versions\" & NewName & "\"
+            Index += 1
+        End While
+        '4. 开始安装
+        Dim Request As New McInstallRequest With {
+            .NewInstanceName = NewName,
+            .InstanceFolder = Folder,
+            .Components = New McComponents(McVer, Loaders, Nothing),
+            .MinecraftJson = Entry("url").ToString
+        }
+        RunInUi(Sub() LabLog.Text = $"正在自动安装 {NewName}，装完会自动把资源放进去……")
+        Dim Started As Boolean = False
+        RunInUi(Sub() Started = McInstallStart(Request))
+        If Not Started Then Throw New Exception("无法启动版本安装")
+        '5. 等安装完成（最多约 25 分钟）
+        For Wait As Integer = 0 To 500
+            Threading.Thread.Sleep(3000)
+            If IO.File.Exists(Folder & NewName & ".json") Then Exit For
+        Next
+        If Not IO.File.Exists(Folder & NewName & ".json") Then Throw New Exception("等待安装超时，请到下载页看看进度")
+        '6. 把资源放进新版本
+        Dim SubFolder As String = If(It.Folder = "resourcepacks", "resourcepacks\", If(It.Folder = "shaders", "shaderpacks\", "mods\"))
+        Dim DestDir As String = Folder & SubFolder
+        If Not IO.Directory.Exists(DestDir) Then IO.Directory.CreateDirectory(DestDir)
+        Dim Tmp As String = IO.Path.Combine(IO.Path.GetTempPath(), "PCLStore_" & It.FileName)
+        Using Wc As New Net.WebClient()
+            Wc.Headers.Add("User-Agent", "PCL-Store")
+            Wc.DownloadFile($"https://raw.githubusercontent.com/{StoreRepo}/{StoreBranch}/{It.Folder}/{Uri.EscapeDataString(It.FileName)}", Tmp)
+        End Using
+        IO.File.Copy(Tmp, IO.Path.Combine(DestDir, It.FileName), True)
+        RunInUi(Sub()
+                    LabLog.Text = $"已自动装好 {NewName}，并把 {It.FileName} 放进去了。"
+                    Hint("已自动下载版本并安装资源", HintType.Green)
+                End Sub)
     End Sub
 
     ''' <summary>
