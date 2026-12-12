@@ -1,4 +1,4 @@
-Imports System.Runtime.InteropServices
+﻿Imports System.Runtime.InteropServices
 Imports System.Windows.Interop
 Imports System.Windows.Threading
 
@@ -232,19 +232,11 @@ Public Class MyResizer
             If resizeDown Then
                 If target.Height = target.MinHeight Then
                     If startMousePoint.Y < pointAPI.Y Then
-                        If workAreaMaxHeight > 0 Then
-                            NewHeight = If((startWindowSize.Height - (startMousePoint.Y - pointAPI.Y) + target.Top <= workAreaMaxHeight), (startWindowSize.Height - ((startMousePoint.Y - pointAPI.Y))), ((workAreaMaxHeight) - target.Top))
-                        Else
-                            NewHeight = startWindowSize.Height - (startMousePoint.Y - pointAPI.Y)
-                        End If
+                        NewHeight = startWindowSize.Height - (startMousePoint.Y - pointAPI.Y)
                     End If
                 Else
                     If startWindowSize.Height - (startMousePoint.Y - pointAPI.Y) >= target.MinHeight Then
-                        If workAreaMaxHeight > 0 Then
-                            NewHeight = If((startWindowSize.Height - (startMousePoint.Y - pointAPI.Y) + target.Top <= (workAreaMaxHeight)), (startWindowSize.Height - (startMousePoint.Y - pointAPI.Y)), ((workAreaMaxHeight) - target.Top))
-                        Else
-                            NewHeight = startWindowSize.Height - (startMousePoint.Y - pointAPI.Y)
-                        End If
+                        NewHeight = startWindowSize.Height - (startMousePoint.Y - pointAPI.Y)
                     Else
                         NewHeight = target.MinHeight
                     End If

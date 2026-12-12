@@ -153,108 +153,75 @@ Friend Module ModSecret
         RunInNewThread(
             Sub()
                 Try
-                    Dim Ua As String = $"PCL-Beta/{VersionBaseName}"
-                    Dim Obj As JObject = ModGithub.GetLatestRelease(UpdateRepo, Ua)
-                    If Obj Is Nothing Then
+                    Dim FailReason As String = ""
+                    Dim Info As ModUpdate.UpdateInfo = ModUpdate.CheckForUpdate(FailReason)
+                    If FailReason <> "" Then
+                        Logger.Warn($"检查更新失败：{FailReason}")
+                        MyMsgBox(FailReason, "检查更新", IsWarn:=True)
+                        Return
+                    End If
+                    If Info Is Nothing Then
                         MyMsgBox("检查更新未检测到任何新版本。", "检查更新")
                         Return
                     End If
-                    Dim Tag As String = If(Obj("tag_name")?.ToString, "").Trim().TrimStart("v"c, "V"c)
-                    Dim PageUrl As String = If(Obj("html_url")?.ToString, "")
-                    If Tag = "" Then Throw New Exception("远端未返回版本号")
-                    Dim LocalVer As Version = Nothing
-                    Version.TryParse(VersionBaseName, LocalVer)
                     Dim RemoteVer As Version = Nothing
-                    Version.TryParse(Tag, RemoteVer)
-                    If RemoteVer IsNot Nothing AndAlso LocalVer IsNot Nothing AndAlso RemoteVer > LocalVer Then
-                        Dim Target As String = If(PageUrl = "", $"https://github.com/{UpdateRepo}/releases", PageUrl)
-                        '挑选更新包：优先 zip，其次 exe
-                        Dim DownUrl As String = "", AssetName As String = ""
-                        Dim Assets As JArray = TryCast(Obj("assets"), JArray)
-                        If Assets IsNot Nothing Then
-                            For Each A In Assets
-                                Dim Name As String = If(A("name")?.ToString, "")
-                                Dim Url As String = If(A("browser_download_url")?.ToString, "")
-                                If Url = "" Then Continue For
-                                If Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) Then
-                                    DownUrl = Url : AssetName = Name
-                                    Exit For
-                                End If
-                                If DownUrl = "" AndAlso Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) Then
-                                    DownUrl = Url : AssetName = Name
-                                End If
-                            Next
-                        End If
-                        If DownUrl = "" Then
-                            MyMsgBox($"发现新版本：{Tag}{vbCrLf}该版本没有提供可自动更新的文件。{vbCrLf}是否打开下载页面手动更新？", "发现新版本", "打开页面", "以后再说",
-                                     Button1Action:=Sub() OpenWebsite(Target))
-                            Return
-                        End If
-                        If MyMsgBox($"发现新版本：{Tag}{vbCrLf}当前版本：{VersionDisplay}{vbCrLf}是否立即更新？更新完成后启动器会自动重启。", "发现新版本", "立即更新", "以后再说") <> 1 Then Return
-                        '下载并准备替换
-                        Hint("正在下载更新……")
-                        Dim UpdateFolder As String = Paths.AppDataThenName & "Update\"
-                        If Not IO.Directory.Exists(UpdateFolder) Then IO.Directory.CreateDirectory(UpdateFolder)
-                        Dim PackagePath As String = UpdateFolder & AssetName
-                        ModGithub.DownloadFile(DownUrl, PackagePath, $"PCL-Beta/{VersionBaseName}")
-                        Dim ExecFolder As String = IO.Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName)
-                        Dim NewFolder As String = UpdateFolder & "New\"
-                        If IO.Directory.Exists(NewFolder) Then IO.Directory.Delete(NewFolder, True)
-                        IO.Directory.CreateDirectory(NewFolder)
-                        If AssetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) Then
-                            FileUtils.ExtractToDirectory(PackagePath, NewFolder)
-                            '压缩包可能套了一层目录，若只有唯一子目录且无文件则下钻一层
-                            If IO.Directory.GetFiles(NewFolder).Length = 0 Then
-                                Dim SubDirs As String() = IO.Directory.GetDirectories(NewFolder)
-                                If SubDirs.Length = 1 Then
-                                    For Each F In IO.Directory.GetFiles(SubDirs(0), "*", IO.SearchOption.AllDirectories)
-                                        Dim Rel As String = F.Substring(SubDirs(0).Length).TrimStart("\"c)
-                                        Dim Dest As String = IO.Path.Combine(NewFolder, Rel)
-                                        Dim DestDir As String = IO.Path.GetDirectoryName(Dest)
-                                        If Not IO.Directory.Exists(DestDir) Then IO.Directory.CreateDirectory(DestDir)
-                                        IO.File.Copy(F, Dest, True)
-                                    Next
-                                End If
-                            End If
-                        Else
-                            IO.File.Copy(PackagePath, NewFolder & AssetName, True)
-                        End If
-                        '写替换脚本
-                        Dim ExeName As String = IO.Path.GetFileName(Process.GetCurrentProcess().MainModule.FileName)
-                        Dim BatPath As String = UpdateFolder & "Update.bat"
-                        Dim Bat As New Text.StringBuilder()
-                        Bat.AppendLine("@echo off")
-                        Bat.AppendLine("chcp 936 >nul")
-                        Bat.AppendLine("timeout /t 3 /nobreak >nul")
-                        Bat.AppendLine($"robocopy ""{NewFolder}"" ""{ExecFolder}"" /E /XF *.pdb /R:3 /W:1 >nul")
-                        Bat.AppendLine($"start """" ""{IO.Path.Combine(ExecFolder, ExeName)}""")
-                        Bat.AppendLine("del ""%~f0""")
-                        IO.File.WriteAllText(BatPath, Bat.ToString(), Text.Encoding.Default)
-                        Hint("更新已下载完成，启动器即将重启并应用更新")
-                        Process.Start(New ProcessStartInfo("cmd.exe", "/c """ & BatPath & """") With {
-                            .UseShellExecute = False, .CreateNoWindow = True, .WindowStyle = ProcessWindowStyle.Hidden})
-                        RunInUi(Sub() FrmMain.Close())
-                    Else
+                    Dim LocalVer As Version = Nothing
+                    Version.TryParse(Info.Version, RemoteVer)
+                    Version.TryParse(VersionBaseName, LocalVer)
+                    If RemoteVer Is Nothing OrElse LocalVer Is Nothing OrElse RemoteVer <= LocalVer Then
                         MyMsgBox("检查更新未检测到任何新版本。", "检查更新")
+                        Return
                     End If
-                Catch ex As Net.WebException
-                    Dim Resp As Net.HttpWebResponse = TryCast(ex.Response, Net.HttpWebResponse)
-                    If Resp IsNot Nothing AndAlso Resp.StatusCode = Net.HttpStatusCode.NotFound Then
-                        MyMsgBox("检查更新未检测到任何新版本。", "检查更新")
-                    ElseIf Resp IsNot Nothing AndAlso Resp.StatusCode = Net.HttpStatusCode.Forbidden Then
-                        Logger.Error(ex, "检查更新失败")
-                        MyMsgBox("检查更新失败：接口请求太频繁了，等几分钟再试。", "检查更新", IsWarn:=True)
-                    Else
-                        Logger.Error(ex, "检查更新失败")
-                        MyMsgBox("检查更新失败，请检查网络连接后重试。", "检查更新", IsWarn:=True)
+
+                    Dim Tip As String = $"发现新版本：{Info.Version}{vbCrLf}当前版本：{VersionDisplay}"
+                    If Info.Notes <> "" Then Tip &= vbCrLf & vbCrLf & Info.Notes
+                    Tip &= vbCrLf & vbCrLf & "是否立即更新？更新完成后启动器会自动重启。"
+                    If MyMsgBox(Tip, "发现新版本", "立即更新", "以后再说") <> 1 Then Return
+
+                    Hint("正在下载更新……")
+                    Dim UpdateFolder As String = Paths.AppDataThenName & "Update\"
+                    If Not IO.Directory.Exists(UpdateFolder) Then IO.Directory.CreateDirectory(UpdateFolder)
+                    Dim PackageName As String = IO.Path.GetFileName(New Uri(Info.Url).LocalPath)
+                    If PackageName = "" Then PackageName = "PCLUpdate.exe"
+                    Dim PackagePath As String = UpdateFolder & PackageName
+                    If IO.File.Exists(PackagePath) Then IO.File.Delete(PackagePath)
+                    ModGithub.DownloadFile(Info.Url, PackagePath, $"PCL-Beta/{VersionBaseName}")
+
+                    '校验哈希，防止下载不完整或被中途替换
+                    Dim Actual As String
+                    Using Fs As IO.FileStream = IO.File.OpenRead(PackagePath)
+                        Using Sha As Security.Cryptography.SHA256 = Security.Cryptography.SHA256.Create()
+                            Actual = BitConverter.ToString(Sha.ComputeHash(Fs)).Replace("-", "").ToLowerInvariant()
+                        End Using
+                    End Using
+                    If Info.Sha256 <> "" AndAlso Actual <> Info.Sha256 Then
+                        IO.File.Delete(PackagePath)
+                        MyMsgBox("更新包校验失败，可能是下载不完整或文件被替换，请稍后重试。", "更新失败", IsWarn:=True)
+                        Return
                     End If
+
+                    Dim ExePath As String = Process.GetCurrentProcess().MainModule.FileName
+                    Dim ExeFolder As String = IO.Path.GetDirectoryName(ExePath)
+                    Dim ExeName As String = IO.Path.GetFileName(ExePath)
+                    Dim BatPath As String = UpdateFolder & "Update.bat"
+                    Dim Bat As New Text.StringBuilder()
+                    Bat.AppendLine("@echo off")
+                    Bat.AppendLine("chcp 936 >nul")
+                    Bat.AppendLine("timeout /t 3 /nobreak >nul")
+                    Bat.AppendLine($"copy /y ""{PackagePath}"" ""{ExePath}"" >nul")
+                    Bat.AppendLine($"start """" ""{IO.Path.Combine(ExeFolder, ExeName)}""")
+                    Bat.AppendLine("del ""%~f0""")
+                    IO.File.WriteAllText(BatPath, Bat.ToString(), Text.Encoding.Default)
+                    Hint("更新已下载完成，启动器即将重启并应用更新")
+                    Process.Start(New ProcessStartInfo("cmd.exe", "/c """ & BatPath & """") With {
+                        .UseShellExecute = False, .CreateNoWindow = True, .WindowStyle = ProcessWindowStyle.Hidden})
+                    RunInUi(Sub() FrmMain.Close())
                 Catch ex As Exception
                     Logger.Error(ex, "检查更新失败")
-                    MyMsgBox("检查更新失败，请检查网络连接后重试。", "检查更新", IsWarn:=True)
+                    MyMsgBox("检查更新失败：" & ex.Message, "检查更新", IsWarn:=True)
                 End Try
             End Sub, "UpdateCheck")
     End Sub
-
     Friend IsUpdateWaitingRestart As Boolean = False
     Public Sub UpdateRestart(TriggerRestartAndByEnd As Boolean)
     End Sub

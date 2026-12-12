@@ -485,6 +485,20 @@ Public Class Settings
         End Using
     End Function
 
+    ''' <summary>
+    ''' 使用指定识别码解密旧版 PCL 保存的加密设置值（供数据转换器读取旧版数据使用）。
+    ''' 解密失败时返回 Nothing。
+    ''' </summary>
+    Friend Shared Function DecryptLegacy(EncryptedValue As String, LegacyIdentify As String) As String
+        If String.IsNullOrEmpty(EncryptedValue) Then Return Nothing
+        Try
+            Return DesDecrypt(EncryptedValue, "PCL" & LegacyIdentify)
+        Catch ex As Exception
+            Logger.Warn(ex, "解密旧版加密设置失败")
+            Return Nothing
+        End Try
+    End Function
+
 #End Region
 
 End Class
