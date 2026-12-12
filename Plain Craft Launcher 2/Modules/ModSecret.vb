@@ -183,8 +183,22 @@ Friend Module ModSecret
                     If Not IO.Directory.Exists(UpdateFolder) Then IO.Directory.CreateDirectory(UpdateFolder)
                     Dim PackageName As String = IO.Path.GetFileName(New Uri(Info.Url).LocalPath)
                     If PackageName = "" Then PackageName = "PCLUpdate.exe"
+                    '用带时间戳的文件名，避免上次留下的同名包被别的进程占着导致“文件正在使用”
+                    PackageName = IO.Path.GetFileNameWithoutExtension(PackageName) & "-" & Date.Now.ToString("MMddHHmmss") & ".exe"
                     Dim PackagePath As String = UpdateFolder & PackageName
-                    If IO.File.Exists(PackagePath) Then IO.File.Delete(PackagePath)
+                    If IO.File.Exists(PackagePath) Then
+                        Try
+                            IO.File.Delete(PackagePath)
+                        Catch
+                        End Try
+                    End If
+                    '顺手清一下以前留下的旧包，删不掉就跳过
+                    For Each OldFile As String In IO.Directory.GetFiles(UpdateFolder, "*.exe")
+                        Try
+                            IO.File.Delete(OldFile)
+                        Catch
+                        End Try
+                    Next
                     ModGithub.DownloadFile(Info.Url, PackagePath, $"PCL-Beta/{VersionBaseName}")
 
                     '校验哈希，防止下载不完整或被中途替换
@@ -207,8 +221,13 @@ Friend Module ModSecret
                     Dim Bat As New Text.StringBuilder()
                     Bat.AppendLine("@echo off")
                     Bat.AppendLine("chcp 936 >nul")
-                    Bat.AppendLine("timeout /t 3 /nobreak >nul")
-                    Bat.AppendLine($"copy /y ""{PackagePath}"" ""{ExePath}"" >nul")
+                    Bat.AppendLine("timeout /t 2 /nobreak >nul")
+                    Bat.AppendLine(":retrycopy")
+                    Bat.AppendLine($"copy /y ""{PackagePath}"" ""{ExePath}"" >nul 2>nul")
+                    Bat.AppendLine("if errorlevel 1 (")
+                    Bat.AppendLine("  timeout /t 1 /nobreak >nul")
+                    Bat.AppendLine("  goto retrycopy")
+                    Bat.AppendLine(")")
                     Bat.AppendLine($"start """" ""{IO.Path.Combine(ExeFolder, ExeName)}""")
                     Bat.AppendLine("del ""%~f0""")
                     IO.File.WriteAllText(BatPath, Bat.ToString(), Text.Encoding.Default)
