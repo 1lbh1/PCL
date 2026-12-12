@@ -1,4 +1,4 @@
-Imports System.Windows.Threading
+﻿Imports System.Windows.Threading
 
 Public Class PageLaunchRight
     Implements IRefreshable, IDispatcherUnhandledException
@@ -6,6 +6,14 @@ Public Class PageLaunchRight
     Private Sub Init() Handles Me.Loaded
         PanBack.ScrollToHome()
         PanLog.Visibility = ModeDebug.ToVisibility
+        PanDebugLog.Visibility = ModeDebug.ToVisibility
+        If ModeDebug Then
+            McDebugLog($"启动器版本：{VersionDisplay}（{VersionCode}）")
+            McDebugLog($"程序路径：{Process.GetCurrentProcess().MainModule.FileName}")
+            McDebugLog($"数据目录：{Paths.AppDataThenName}")
+            McDebugLog($"系统版本：{Environment.OSVersion.VersionString}，64 位：{Environment.Is64BitProcess}")
+            McDebugLog("调试模式已开启，相关检测信息会记录在这里")
+        End If
         '快照版提示
         PanHint.Visibility =
             (BuildType <> BuildTypes.Release AndAlso VersionBranchMain = "Official" AndAlso

@@ -1,4 +1,4 @@
-Imports System.Collections.ObjectModel
+﻿Imports System.Collections.ObjectModel
 Imports System.Globalization
 Imports System.Net.Sockets
 Imports System.Reflection
@@ -62,8 +62,10 @@ Public Class PageLinkMain
 
     '页面动画兼容
     Private Sub UpdatePanelVisibility() Handles Me.PageEnter
+        Dim IsFinished As Boolean = LinkState = LinkStates.Finished
         FrmLinkMain.PanSelect.Visibility = If(LinkState = LinkStates.Waiting, Visibility.Visible, Visibility.Collapsed)
-        FrmLinkMain.PanFinish.Visibility = If(LinkState = LinkStates.Finished, Visibility.Visible, Visibility.Collapsed)
+        FrmLinkMain.PanFinish.Visibility = If(IsFinished AndAlso Not RoomPanelShown, Visibility.Visible, Visibility.Collapsed)
+        FrmLinkMain.PanRoom.Visibility = If(IsFinished AndAlso RoomPanelShown, Visibility.Visible, Visibility.Collapsed)
     End Sub
 
 #End Region
@@ -72,6 +74,8 @@ Public Class PageLinkMain
 
     '由任意状态切换到 Waiting
     Private Sub SwitchToWaiting(OldState As LinkStates)
+        '关闭房间面板
+        HideRoomPanel()
         '加载器与进程状态
         LinkLoader.Cancel()
         SyncLock LinkLoader.LockState
@@ -93,6 +97,8 @@ Public Class PageLinkMain
 
     '创建
     Private Sub Create_MouseLeftButtonUp() Handles PanSelectCreate.MouseLeftButtonUp
+        '检查是否有游戏用户名
+        If Not EnsurePlayerName() Then Return
         '输入端口号
         Dim Port As String = MyMsgBoxInput("输入端口", $"在单人游戏的暂停菜单选择 {vbLQ}对局域网开放{vbRQ}，然后输入端口数字。{vbCrLf}甚至可以输入其他游戏的端口……嗯……",
             ValidateRules:=New Collection(Of Validate) From {New ValidateInteger(1024, 65535)},
@@ -131,6 +137,8 @@ Public Class PageLinkMain
     End Sub
     Public Sub JoinInternal(Code As String)
         If Code Is Nothing Then Return
+        '检查是否有游戏用户名
+        If Not EnsurePlayerName() Then Return
         '基础格式校验
         Dim ValidateResult = ValidateCodeFormat(Code)
         If ValidateResult IsNot Nothing Then
@@ -160,16 +168,16 @@ Public Class PageLinkMain
         '判断类型
         If Not (Code.Length >= 14 AndAlso Code(0) = "P"c AndAlso Code(5) = "-"c AndAlso Code(11) = "-"c) Then
             If Code.StartsWithF("U/") Then 'HMCL
-                Return "请让房主使用 PCL 创建房间！"
-            ElseIf Code.Length = 10 Then 'PCL CE
-                Return "请让房主使用非社区版的 PCL 创建房间！"
+                Return "请让房主使用PCL（改版）创建房间！"
+            ElseIf Code.Length = 10 Then '社区版
+                Return "请让房主使用非社区版的PCL（改版）创建房间！"
             Else
-                Return "邀请码有误，请让房主使用 PCL 创建房间！"
+                Return "邀请码有误，请让房主使用PCL（改版）创建房间！"
             End If
         End If
         '校验版本
         If Code.Length >= 23 AndAlso Code(17) = "-"c AndAlso
-            Val(Code.Substring(18, 2)) > INVITE_CODE_VERSION Then Return "你的 PCL 版本太老了，请在更新 PCL 之后再联机！"
+            Val(Code.Substring(18, 2)) > INVITE_CODE_VERSION Then Return "你的PCL（改版）版本太老了，请在更新PCL（改版）之后再联机！"
         Return Nothing
     End Function
     Private Shared Function FixCodeFormat(Code As String) As String
@@ -327,6 +335,7 @@ Public Class PageLinkMain
             BtnFinishIp.Visibility = Visibility.Visible
             LabFinishIp.Visibility = Visibility.Visible
         End If
+        ScheduleRoomPanel() '稍等片刻后自动切换到房间面板
         Update() '立即刷新
     End Sub
 
@@ -357,7 +366,7 @@ Public Class PageLinkMain
 
     '复制邀请码
     Private Sub Copy() Handles BtnFinishCopy.Click
-        Dim CodeText As String = $"在 PCL 启动器中输入邀请码【{GetInviteCode()}】，即可加入联机房间！"
+        Dim CodeText As String = $"在PCL（改版）启动器中输入邀请码【{GetInviteCode()}】，即可加入联机房间！"
         ClipboardSet(CodeText, False)
         Settings.Set("LinkLastAutoJoinInviteCode", CodeText)
         Hint("已复制邀请码！", HintType.Green)
@@ -371,6 +380,361 @@ Public Class PageLinkMain
     Private Sub BtnFinishIp_MouseLeftButtonUp(sender As Object, e As MouseButtonEventArgs) Handles BtnFinishIp.MouseLeftButtonUp
         ClipboardSet(ClientAddress, False)
         Hint("已复制服务器地址！", HintType.Green)
+    End Sub
+
+#End Region
+
+#Region "玩家名检查"
+
+    ''' <summary>
+    ''' 当前设置的游戏用户名，若尚未设置则为空串。
+    ''' </summary>
+    Private Shared ReadOnly Property PlayerName As String
+        Get
+            Try
+                Select Case Settings.Get(Of Integer)("LoginType")
+                    Case CInt(McLoginType.Legacy)
+                        Return If(Settings.Get(Of String)("LoginLegacyName"), "").BeforeFirst("¨").Trim
+                    Case CInt(McLoginType.Nide)
+                        If String.IsNullOrEmpty(Settings.Get(Of String)("CacheNideAccess")) Then Return ""
+                        Return If(Settings.Get(Of String)("CacheNideName"), "").Trim
+                    Case CInt(McLoginType.Auth)
+                        If String.IsNullOrEmpty(Settings.Get(Of String)("CacheAuthAccess")) Then Return ""
+                        Return If(Settings.Get(Of String)("CacheAuthName"), "").Trim
+                    Case CInt(McLoginType.Ms)
+                        If String.IsNullOrEmpty(Settings.Get(Of String)("CacheMsV2Access")) Then Return ""
+                        Return If(Settings.Get(Of String)("CacheMsV2Name"), "").Trim
+                    Case Else
+                        Return ""
+                End Select
+            Catch ex As Exception
+                Logger.Warn(ex, "读取游戏用户名失败")
+                Return ""
+            End Try
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' 联机前检查是否已经起了游戏用户名。
+    ''' 没有则给出红色提示并切回启动页，返回 False。
+    ''' </summary>
+    Private Function EnsurePlayerName() As Boolean
+        If Not String.IsNullOrWhiteSpace(PlayerName) Then Return True
+        Hint("你还没给自己起名字，没法联机！请先在启动页填写游戏用户名，再回来联机。", HintType.Red)
+        RunInUi(
+        Sub()
+            If FrmMain.PageCurrent <> FormMain.PageType.Launch Then
+                FrmMain.PageChange(FormMain.PageType.Launch)
+            End If
+        End Sub)
+        Return False
+    End Function
+
+#End Region
+
+#Region "房间面板 (Room)"
+
+    ''' <summary>
+    ''' 是否已经切换到房间面板（成员列表 + 房间信息）。
+    ''' </summary>
+    Private RoomPanelShown As Boolean = False
+    ''' <summary>
+    ''' 自动切换的令牌，用于在期间退出时取消切换。
+    ''' </summary>
+    Private RoomSwitchToken As Integer = 0
+    ''' <summary>
+    ''' 上次构建成员列表时的成员签名，用于避免每秒重建 UI。
+    ''' </summary>
+    Private RoomLastSign As String = ""
+
+    ''' <summary>
+    ''' 联机成功后先短暂展示结果卡片，再自动进入房间面板。
+    ''' </summary>
+    Private Sub ScheduleRoomPanel()
+        RoomSwitchToken += 1
+        Dim Token As Integer = RoomSwitchToken
+        RunInNewThread(
+        Sub()
+            Try
+                Thread.Sleep(2600)
+                RunInUi(
+                Sub()
+                    If Token <> RoomSwitchToken Then Return
+                    If LinkState <> LinkStates.Finished Then Return
+                    ShowRoomPanel()
+                End Sub)
+            Catch ex As Exception
+                '程序正在退出时调度器可能已经关闭，忽略即可
+                Logger.Warn(ex, "切换到房间面板失败")
+            End Try
+        End Sub, "Link Room Switch")
+    End Sub
+
+    Private Sub ShowRoomPanel()
+        If RoomPanelShown Then Return
+        RoomPanelShown = True
+        PanFinish.Visibility = Visibility.Collapsed
+        PanRoom.Visibility = Visibility.Visible
+        PanRoom.Opacity = 0
+        AniStart(AaOpacity(PanRoom, 1, 240), "Link Room Fade")
+        Logger.Info("切换到联机房间面板")
+        RefreshRoomPanel()
+    End Sub
+
+    Private Sub HideRoomPanel()
+        RoomSwitchToken += 1
+        RoomPanelShown = False
+        RoomLastSign = ""
+        RoomRowCache.Clear()
+        If PanRoom IsNot Nothing Then
+            PanRoom.Visibility = Visibility.Collapsed
+            PanRoom.Opacity = 0
+        End If
+        If PanRoomMembers IsNot Nothing Then PanRoomMembers.Children.Clear()
+    End Sub
+
+    '===============================
+    '  成员与信息
+    '===============================
+
+    Private Class RoomMember
+        Public Name As String
+        Public Ping As Double
+        Public Relay As Boolean
+        Public IsSelf As Boolean
+        Public IsHost As Boolean
+        Public Key As String
+    End Class
+
+    Private Class RoomRowUi
+        Public Root As Border
+        Public AvatarInitial As TextBlock
+        Public LabName As TextBlock
+        Public LabPing As TextBlock
+        Public Dot As Shapes.Ellipse
+        Public LabTag As TextBlock
+        Public TagBorder As Border
+    End Class
+
+    Private ReadOnly RoomRowCache As New Dictionary(Of String, RoomRowUi)
+
+    Private Shared ReadOnly AvatarPalette As Color() = {
+        Color.FromRgb(64, 158, 255), Color.FromRgb(82, 196, 152), Color.FromRgb(247, 174, 70), Color.FromRgb(232, 106, 106),
+        Color.FromRgb(154, 132, 233), Color.FromRgb(72, 189, 214), Color.FromRgb(236, 128, 176), Color.FromRgb(120, 168, 96)}
+
+    Private Shared Function AvatarColor(Key As String) As Color
+        Dim Hash As Integer = 0
+        If Key IsNot Nothing Then
+            For Each Ch As Char In Key
+                Hash = (Hash * 31 + AscW(Ch)) And Integer.MaxValue
+            Next
+        End If
+        Return AvatarPalette(Hash Mod AvatarPalette.Length)
+    End Function
+
+    Private Shared Function PingColor(Ping As Double) As Color
+        If Ping <= 0 Then Return Color.FromRgb(160, 160, 160)
+        If Ping < 60 Then Return Color.FromRgb(43, 182, 115)
+        If Ping < 120 Then Return Color.FromRgb(240, 160, 32)
+        Return Color.FromRgb(224, 90, 78)
+    End Function
+
+    ''' <summary>
+    ''' 刷新房间面板的全部内容。每秒由 Update 调用。
+    ''' </summary>
+    Private Sub RefreshRoomPanel()
+        If Not RoomPanelShown OrElse LinkState <> LinkStates.Finished Then Return
+        '顶部
+        LabRoomTitle.Text = If(IsServerSide, "已创建房间", "已加入房间")
+        LabRoomSub.Text = If(IsServerSide, "你是房主，把邀请码发给朋友吧", "你是房客，已连接到房主")
+        BtnRoomCopy.Visibility = If(IsServerSide, Visibility.Visible, Visibility.Collapsed)
+        '房间信息
+        LabInfoType.Text = If(IsServerSide, "房主（服务端）", "房客（客户端）")
+        LabInfoCode.Text = If(IsServerSide, GetInviteCode(), "—")
+        LabInfoPort.Text = ServerPort.ToString()
+        LabInfoAddress.Text = If(IsServerSide, $"10.114.114.114:{ServerPort}", If(ClientAddress, "—"))
+        '成员列表
+        Dim Members As New List(Of RoomMember)
+        Dim SelfName As String = If(IsServerSide, "你（房主）", "你")
+        Dim MyName As String = PlayerName
+        If Not String.IsNullOrWhiteSpace(MyName) Then
+            SelfName = $"{MyName}（{If(IsServerSide, "房主", "你")}）"
+        End If
+        Members.Add(New RoomMember With {.Name = SelfName, .IsSelf = True, .IsHost = IsServerSide, .Key = "self"})
+        If Peers IsNot Nothing Then
+            For Each P As Peer In Peers
+                If P.Type = Peer.Types.Misc Then Continue For '公共中继节点不算玩家
+                Dim ShowName As String = If(String.IsNullOrWhiteSpace(P.Name), "未知玩家", P.Name)
+                Dim Dash As Integer = ShowName.IndexOf("-"c)
+                If Dash > 0 AndAlso Dash < ShowName.Length - 1 Then
+                    ShowName = ShowName.Substring(0, Dash) & " " & ShowName.Substring(Dash + 1)
+                End If
+                Members.Add(New RoomMember With {
+                    .Name = ShowName, .Ping = P.Ping, .Relay = P.Relay,
+                    .IsHost = P.Type = Peer.Types.Server, .Key = P.Name})
+            Next
+        End If
+        Members = Members.OrderByDescending(Function(m) m.IsSelf).ThenByDescending(Function(m) m.IsHost).
+            ThenBy(Function(m) m.Key, StringComparer.Ordinal).ToList()
+        '人数与延迟
+        LabInfoPlayers.Text = Members.Count & " 人"
+        Dim ValidPing = Members.Where(Function(m) Not m.IsSelf AndAlso m.Ping > 0).Select(Function(m) m.Ping).ToList()
+        LabInfoPing.Text = If(ValidPing.Count > 0, $"{ValidPing.Average():0} ms", "计算中")
+        Dim Target As Peer = GetTargetPeer()
+        LabInfoRelay.Text = If(Target Is Nothing, "连接中……", If(Target.Relay, "社区中继", "直连 P2P"))
+        If Members.Count <= 1 Then
+            LabRoomState.Text = If(IsServerSide, "还没有其他玩家加入，把邀请码发给朋友吧。", "正在等待其他玩家出现……")
+        Else
+            LabRoomState.Text = $"房间内共有 {Members.Count} 名成员"
+        End If
+        '按需重建行，避免每秒闪烁
+        Dim Sign As String = Members.Select(Function(m) m.Key).Join("|")
+        If Sign <> RoomLastSign Then
+            RoomLastSign = Sign
+            RebuildRoomRows(Members)
+        End If
+        UpdateRoomRows(Members)
+    End Sub
+
+    Private Sub RebuildRoomRows(Members As List(Of RoomMember))
+        PanRoomMembers.Children.Clear()
+        RoomRowCache.Clear()
+        For Each M As RoomMember In Members
+            Dim Row As RoomRowUi = BuildRoomRow(M)
+            RoomRowCache(M.Key) = Row
+            PanRoomMembers.Children.Add(Row.Root)
+        Next
+    End Sub
+
+    Private Sub UpdateRoomRows(Members As List(Of RoomMember))
+        For Each M As RoomMember In Members
+            Dim Row As RoomRowUi = Nothing
+            If Not RoomRowCache.TryGetValue(M.Key, Row) OrElse Row Is Nothing Then Continue For
+            '名称
+            Row.LabName.Text = M.Name
+            '延迟
+            If M.IsSelf Then
+                Row.LabPing.Text = "0 ms"
+                Row.Dot.Fill = New SolidColorBrush(Color.FromRgb(43, 182, 115))
+            ElseIf M.Ping > 0 Then
+                Row.LabPing.Text = If(M.Ping >= 10, $"{M.Ping:0} ms", $"{M.Ping:0.0} ms")
+                Row.Dot.Fill = New SolidColorBrush(PingColor(M.Ping))
+            Else
+                Row.LabPing.Text = "连接中"
+                Row.Dot.Fill = New SolidColorBrush(Color.FromRgb(160, 160, 160))
+            End If
+            '标签
+            Dim Tag As String = Nothing
+            If M.IsHost AndAlso Not M.IsSelf Then
+                Tag = "房主"
+            ElseIf M.Relay Then
+                Tag = "中继"
+            End If
+            If Tag Is Nothing Then
+                Row.TagBorder.Visibility = Visibility.Collapsed
+            Else
+                Row.TagBorder.Visibility = Visibility.Visible
+                Row.LabTag.Text = Tag
+            End If
+        Next
+    End Sub
+
+    Private Function BuildRoomRow(M As RoomMember) As RoomRowUi
+        Dim Row As New RoomRowUi
+        '外框
+        Dim Root As New Border With {
+            .Height = 50, .Margin = New Thickness(0, 0, 0, 6), .CornerRadius = New CornerRadius(9),
+            .Padding = New Thickness(10, 0, 12, 0),
+            .Background = New SolidColorBrush(Color.FromArgb(16, 0, 0, 0))
+        }
+        Dim G As New Grid
+        G.ColumnDefinitions.Add(New ColumnDefinition With {.Width = New GridLength(40)})
+        G.ColumnDefinitions.Add(New ColumnDefinition With {.Width = New GridLength(1, GridUnitType.Star)})
+        G.ColumnDefinitions.Add(New ColumnDefinition With {.Width = GridLength.Auto})
+        Root.Child = G
+        '头像（PCL 内置的方形 Minecraft 头像）
+        Dim AvatarGrid As New Grid With {.Width = 34, .Height = 34, .VerticalAlignment = VerticalAlignment.Center, .HorizontalAlignment = HorizontalAlignment.Left}
+        Dim Head As New Image With {.Stretch = Stretch.UniformToFill}
+        RenderOptions.SetBitmapScalingMode(Head, BitmapScalingMode.NearestNeighbor)
+        Head.Source = GetHeadImage(If(M.IsHost, "Steve", "Alex"))
+        Head.Clip = New RectangleGeometry With {.Rect = New Rect(0, 0, 34, 34), .RadiusX = 6, .RadiusY = 6}
+        AvatarGrid.Children.Add(Head)
+        Grid.SetColumn(AvatarGrid, 0)
+        G.Children.Add(AvatarGrid)
+        '名字与标签
+        Dim NameStack As New StackPanel With {.VerticalAlignment = VerticalAlignment.Center, .Margin = New Thickness(6, 0, 8, 0)}
+        Dim LabName As New TextBlock With {.FontSize = 13.5, .TextTrimming = TextTrimming.CharacterEllipsis, .Text = M.Name}
+        LabName.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrush1")
+        NameStack.Children.Add(LabName)
+        Dim TagBorder As New Border With {
+            .CornerRadius = New CornerRadius(4), .Padding = New Thickness(5, 0.5, 5, 1.5),
+            .HorizontalAlignment = HorizontalAlignment.Left, .Margin = New Thickness(0, 3, 0, 0),
+            .Background = New SolidColorBrush(Color.FromArgb(38, 64, 158, 255)), .Visibility = Visibility.Collapsed
+        }
+        Dim LabTag As New TextBlock With {.FontSize = 10.5, .Text = "房主", .Foreground = New SolidColorBrush(Color.FromRgb(64, 158, 255))}
+        TagBorder.Child = LabTag
+        NameStack.Children.Add(TagBorder)
+        Grid.SetColumn(NameStack, 1)
+        G.Children.Add(NameStack)
+        '延迟
+        Dim PingStack As New StackPanel With {.Orientation = Orientation.Horizontal, .VerticalAlignment = VerticalAlignment.Center}
+        Dim Dot As New Shapes.Ellipse With {.Width = 7, .Height = 7, .Margin = New Thickness(0, 0.5, 6, 0), .VerticalAlignment = VerticalAlignment.Center,
+            .Fill = New SolidColorBrush(Color.FromRgb(160, 160, 160))}
+        Dim LabPing As New TextBlock With {.FontSize = 12.5, .MinWidth = 52, .TextAlignment = TextAlignment.Right, .VerticalAlignment = VerticalAlignment.Center}
+        LabPing.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrushGray2")
+        PingStack.Children.Add(Dot)
+        PingStack.Children.Add(LabPing)
+        Grid.SetColumn(PingStack, 2)
+        G.Children.Add(PingStack)
+        '返回
+        Row.Root = Root
+        Row.LabName = LabName
+        Row.LabPing = LabPing
+        Row.Dot = Dot
+        Row.LabTag = LabTag
+        Row.TagBorder = TagBorder
+        Return Row
+    End Function
+
+    Private Shared ReadOnly HeadImages As New Dictionary(Of String, System.Windows.Media.Imaging.BitmapImage)
+
+    ''' <summary>
+    ''' 获取 PCL 内置的方形 Minecraft 头像。
+    ''' </summary>
+    Private Shared Function GetHeadImage(Name As String) As System.Windows.Media.Imaging.BitmapImage
+        SyncLock HeadImages
+            Dim Img As System.Windows.Media.Imaging.BitmapImage = Nothing
+            If HeadImages.TryGetValue(Name, Img) Then Return Img
+            Try
+                Img = New System.Windows.Media.Imaging.BitmapImage(
+                    New Uri($"pack://application:,,,/Plain Craft Launcher 2;component/Images/Skins/{Name}.png", UriKind.Absolute))
+            Catch
+                Img = Nothing
+            End Try
+            HeadImages(Name) = Img
+            Return Img
+        End SyncLock
+    End Function
+
+    '===============================
+    '  按钮
+    '===============================
+
+    '复制邀请码
+    Private Sub BtnRoomCopy_Click() Handles BtnRoomCopy.Click
+        Copy()
+    End Sub
+
+    '创建新房间（右上角）
+    Private Sub BtnRoomCreate_Click() Handles BtnRoomCreate.Click
+        If MyMsgBox("创建新房间会先关闭当前房间，所有玩家需要重新输入新的邀请码。是否继续？", "创建新房间", "继续", "取消", IsWarn:=True) = 2 Then Return
+        ChangeState(LinkStates.Waiting)
+        Create_MouseLeftButtonUp()
+    End Sub
+
+    '退出房间
+    Private Sub BtnRoomLeave_Click() Handles BtnRoomLeave.Click
+        TryExit(False, False)
     End Sub
 
 #End Region
@@ -423,11 +787,25 @@ Public Class PageLinkMain
         New LoaderTask(Of Integer, Integer)("启动联机模块", AddressOf InitLaunch) With {.ProgressWeight = 50}
     })
 
+    ''' <summary>
+    ''' 当前进程是否以管理员身份运行。EasyTier 创建 TUN 虚拟网卡必须要有管理员权限。
+    ''' </summary>
+    Private Shared Function IsRunAsAdmin() As Boolean
+        Try
+            Using Identity As Security.Principal.WindowsIdentity = Security.Principal.WindowsIdentity.GetCurrent()
+                Return New Security.Principal.WindowsPrincipal(Identity).IsInRole(Security.Principal.WindowsBuiltInRole.Administrator)
+            End Using
+        Catch
+            Return False
+        End Try
+    End Function
+
     '1. 获取服务器配置
     Private Sub InitConfig(Task As LoaderTask(Of Integer, Integer))
         UpdateLoadingPage("正在联网获取配置……", "联网获取配置")
         If VersionBranchMain <> "Official" Then
-            Throw New Exception($"$开源版无法联网获取配置。{vbCrLf}你可以在 PCL 官方版的缓存文件夹下查看 ServerConfig 的当前内容， 并在代码中进行相应修改。")
+            '开源版无云端配置，此处使用内置配置，不再中断
+            Logger.Info("使用内置联机配置")
         End If
         ServerLoader.WaitForExit(LoaderToSyncProgress:=Task)
         If ServerConfig Is Nothing Then Throw New Exception("无法从服务器获取配置")
@@ -436,7 +814,7 @@ Public Class PageLinkMain
         If Not String.IsNullOrEmpty(DisableReason) Then Throw New Exception("$" & DisableReason) 'TODO: 可能不会显示错误原因？
         If CType(ServerConfig("Link"), JObject).ContainsKey("MinVersionCode") AndAlso
            VersionCode < ServerConfig("Link")("MinVersionCode").ToObject(Of Integer) Then
-            Throw New Exception("$你的 PCL 版本太老了，请在更新 PCL 之后再联机！")
+            Throw New Exception("$你的PCL（改版）版本太老了，请在更新PCL（改版）之后再联机！")
         End If
     End Sub
 
@@ -487,10 +865,21 @@ Public Class PageLinkMain
         If FileUtils.Exists(PathEasyTier & "EasyTier.zip") Then
             '解压
             Dim ExtractPath As String = RequestTaskTempFolder()
-            'FileUtils.ExtractToDirectory(PathEasyTier & "EasyTier.zip", ExtractPath,
-            '    progressHandler:=Sub(Percentage) Task.Progress = Percentage * 0.05)
-            DirectoryUtils.Copy(DirectoryUtils.EnumerateDirectories(ExtractPath, True).First, PathEasyTier)
+            FileUtils.ExtractToDirectory(PathEasyTier & "EasyTier.zip", ExtractPath)
+            '压缩包里通常套一层目录（如 easytier-windows-x86_64），按实际 exe 位置定位
+            Dim SourceDir As String = ""
+            Dim CoreFiles As String() = IO.Directory.GetFiles(ExtractPath, "easytier-core.exe", IO.SearchOption.AllDirectories)
+            If CoreFiles.Length > 0 Then
+                SourceDir = IO.Path.GetDirectoryName(CoreFiles(0))
+            Else
+                Dim SubDirs As String() = IO.Directory.GetDirectories(ExtractPath)
+                If SubDirs.Length = 0 Then Throw New Exception("联机模块压缩包解压后为空，无法继续")
+                SourceDir = SubDirs(0)
+            End If
+            DirectoryUtils.Copy(SourceDir, PathEasyTier)
             '重命名
+            If FileUtils.Exists(PathEasyTier & "联机模块.exe") Then FileUtils.Delete(PathEasyTier & "联机模块.exe")
+            If FileUtils.Exists(PathEasyTier & "联机模块 CLI.exe") Then FileUtils.Delete(PathEasyTier & "联机模块 CLI.exe")
             FileUtils.Move(PathEasyTier & "easytier-core.exe", PathEasyTier & "联机模块.exe")
             FileUtils.Move(PathEasyTier & "easytier-cli.exe", PathEasyTier & "联机模块 CLI.exe")
             '清理
@@ -516,7 +905,7 @@ Public Class PageLinkMain
         Task.Progress = 0.13
         '获取空闲端口
         UpdateLoadingPage("正在启动联机模块……", "启动联机模块")
-        Dim FreePorts = FindFreePorts(5, ServerPort)
+        Dim FreePorts = FindFreePorts(8, ServerPort) 'EasyTier 会占用 ListenersPort 起的多个端口，需留足余量
         ClientPort = FreePorts(0)
         RPCPort = FreePorts(1)
         Dim ListenersPort As Integer = FreePorts(2) '它会占用【当前、当前 +1、当前 +2】共三个端口
@@ -540,6 +929,7 @@ Public Class PageLinkMain
         Next
         If Settings.Get(Of Integer)("LinkLatencyMode") = 1 Then Arguments += " --latency-first"
         '启动进程
+        LastPeersUsed = RawPeers
         ProcessStart(Arguments)
         Task.Progress = 0.15
         '等待连接
@@ -554,6 +944,8 @@ Public Class PageLinkMain
             If Ping > 0 Then
                 Logger.Info($"已与目标建立连接，当前 Ping 为 {Ping:0.0}ms")
                 Telemetry("联机成功", "Server", IsServerSide, "NAT", NATType)
+                '连接成功，把本次使用的节点从临时黑名单中移除
+                SavePeerBlacklist(GetPeerBlacklist().Where(Function(p) Not RawPeers.Contains(p)).ToList())
                 Exit Do '退出循环
             End If
             '更新进度
@@ -579,7 +971,9 @@ Public Class PageLinkMain
                     Case -1 'CLI 无返回
                         Panic("无法启动联机模块", "近期日志：" & vbCrLf & LogHistory.Join(vbCrLf))
                     Case 0 'CLI 有返回，但未连接到任何节点
-                        Panic("无法连接到节点", $"请检查你的网络环境是否良好。")
+                        '把这些连不上的节点拉进临时黑名单，下次换一批
+                        SavePeerBlacklist(GetPeerBlacklist().Concat(RawPeers.Skip(1)).ToList())
+                        Panic("无法连接到节点", $"请检查你的网络环境是否良好。{vbCrLf}已把这次连不上的节点加入临时黑名单，重试会自动换一批节点。")
                     Case Else '已连接到节点，但未连接到房主
                         Panic("无法连接到房主", $"可能的原因：{vbCrLf}- 你或者房主的网络环境不佳{vbCrLf}- 房主已关闭房间{vbCrLf}- 邀请码输错了")
                 End Select
@@ -604,6 +998,29 @@ Public Class PageLinkMain
     '''   0：作为加入者，但邀请码未提供发现节点 ID，使用回退发现节点。
     '''   >0：作为加入者，根据 ID 选择对应的发现节点；如果没有，使用回退发现节点。
     ''' </summary>
+    ''' <summary>
+    ''' 上次连接失败的临时黑名单节点，避免每次都优先撞同一批死节点。
+    ''' </summary>
+    Private Shared Function GetPeerBlacklist() As List(Of String)
+        Try
+            Return Settings.Get(Of String)("LinkPeerBlacklist").Split("|"c).
+                Where(Function(p) Not String.IsNullOrWhiteSpace(p)).ToList()
+        Catch
+            Return New List(Of String)
+        End Try
+    End Function
+    Private Shared Sub SavePeerBlacklist(List As List(Of String))
+        Try
+            Settings.Set("LinkPeerBlacklist", List.Where(Function(p) Not String.IsNullOrWhiteSpace(p)).Distinct.Take(40).Join("|"))
+        Catch ex As Exception
+            Logger.Warn(ex, "保存联机节点黑名单失败")
+        End Try
+    End Sub
+    ''' <summary>
+    ''' 本次联机实际使用的节点，用于连接失败时拉黑。
+    ''' </summary>
+    Private LastPeersUsed As List(Of String) = Nothing
+
     Private Function GetTargetPeers() As List(Of String)
         Dim FinalPeers As New List(Of String), FinalDiscoverID As Integer = -1
         Dim FallbackDiscoverID = ServerConfig("Link")("DiscoverPeerId").ToObject(Of Integer)
@@ -688,6 +1105,13 @@ ForcedPass:
         End If
         '强制添加的节点
         FinalPeers.AddRange(ServerConfig("Link")("MandatoryPeers").Select(Function(p) p.ToString))
+        '剔除上次连接失败的临时黑名单节点（保留第一个发现节点）
+        Dim FailList As List(Of String) = GetPeerBlacklist()
+        If FailList.Count > 0 AndAlso FinalPeers.Count > 0 Then
+            Dim DiscoverAddress As String = FinalPeers(0)
+            FinalPeers = FinalPeers.Where(Function(p) p = DiscoverAddress OrElse Not FailList.Contains(p)).ToList()
+            Logger.Info($"已跳过上次连接失败的节点：{FailList.Join("，")}")
+        End If
         '结束
         DiscoverNodeID = FinalDiscoverID
         Return FinalPeers.Distinct.ToList
@@ -709,22 +1133,49 @@ ForcedPass:
     ''' </summary>
     Public Shared Sub ProcessStop()
         Try
+            '提权模式：先发停止信号，再清理临时释放的文件
+            If ElevateStopFile IsNot Nothing Then
+                ElevateStopFlag = True
+                Try
+                    IO.File.WriteAllText(ElevateStopFile, "stop")
+                Catch
+                End Try
+                For i As Integer = 1 To 20
+                    If ElevateProcess Is Nothing OrElse ElevateProcess.HasExited Then Exit For
+                    Thread.Sleep(100)
+                Next
+                Try
+                    If ElevateProcess IsNot Nothing AndAlso Not ElevateProcess.HasExited Then ElevateProcess.Kill()
+                Catch
+                End Try
+                ElevateProcess = Nothing
+                '清理临时释放的文件（保留提权启动器本身，它可能仍被系统占用）
+                Try
+                    If ElevateDir IsNot Nothing AndAlso IO.Directory.Exists(ElevateDir) Then
+                        For Each F As String In IO.Directory.GetFiles(ElevateDir)
+                            Try
+                                IO.File.Delete(F)
+                            Catch
+                            End Try
+                        Next
+                    End If
+                Catch ex2 As Exception
+                    McDebugLog("清理联机提权临时文件失败：" & ex2.Message, LogLevel.Warn)
+                End Try
+                ElevateDir = Nothing
+                ElevateStopFile = Nothing
+            End If
             '关闭未捕获的进程
             For Each ProcessObject In Process.GetProcesses
                 If ProcessObject.Id = ProcessCore?.Id Then Continue For
                 If ProcessObject.ProcessName <> "联机模块" AndAlso ProcessObject.ProcessName <> "联机模块 CLI" Then Continue For
-                Try
-                    Logger.Info($"停止残留的联机模块，PID：{ProcessObject.Id}，进程名：{ProcessObject.ProcessName}")
-                    ProcessObject.Kill()
-                    ProcessObject.Close()
-                Catch exx As Exception
-                    Logger.Warn(exx, $"结束进程失败（{ProcessObject.ProcessName}，PID {ProcessObject.Id}）")
-                End Try
+                Logger.Info($"停止残留的联机模块，PID：{ProcessObject.Id}，进程名：{ProcessObject.ProcessName}")
+                CloseProcessGracefully(ProcessObject)
             Next
             '关闭由自身启动的进程
             If ProcessCore IsNot Nothing AndAlso Not ProcessCore.HasExited Then
                 Logger.Info($"停止所启动的联机模块，PID：{ProcessCore.Id}")
-                ProcessCore.Kill()
+                CloseProcessGracefully(ProcessCore)
                 ProcessCore.Close()
                 ProcessCore = Nothing
             End If
@@ -735,6 +1186,47 @@ ForcedPass:
             Logger.Warn(ex, "停止联机模块失败")
         End Try
     End Sub
+    ''' <summary>
+    ''' 结束进程：先请 Windows 通知进程自行退出，超时后再强制结束，避免直接强杀留下残留。
+    ''' </summary>
+    Private Shared Sub CloseProcessGracefully(ProcessObject As Process)
+        If ProcessObject Is Nothing Then Return
+        Dim Pid As Integer
+        Try
+            If ProcessObject.HasExited Then Return
+            Pid = ProcessObject.Id
+        Catch
+            Return
+        End Try
+        '第一段：不带 /F 的 taskkill，相当于请进程自行关闭
+        Try
+            Using Killer As Process = Process.Start(New ProcessStartInfo("taskkill", $"/PID {Pid} /T") With {
+                .UseShellExecute = False, .CreateNoWindow = True, .RedirectStandardOutput = True, .RedirectStandardError = True
+            })
+                Killer.WaitForExit(2000)
+            End Using
+            If ProcessObject.WaitForExit(1500) Then
+                Logger.Info($"联机模块已正常退出，PID：{Pid}")
+                Try
+                    ProcessObject.Close()
+                Catch
+                End Try
+                Return
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, $"请求进程退出失败，将强制结束（PID {Pid}）")
+        End Try
+        '第二段：强制结束
+        Try
+            Logger.Info($"强制结束联机模块，PID：{Pid}")
+            ProcessObject.Kill()
+            ProcessObject.WaitForExit(1500)
+            ProcessObject.Close()
+        Catch ex As Exception
+            Logger.Warn(ex, $"强制结束进程失败（PID {Pid}）")
+        End Try
+    End Sub
+
     ''' <summary>
     ''' 出现意外错误，给出错误信息并结束联机。
     ''' </summary>
@@ -756,8 +1248,13 @@ ForcedPass:
 
     ''' <summary>
     ''' 启动进程。
+    ''' 若无管理员权限，则通过临时释放的提权启动器来启动联机模块（EasyTier 创建虚拟网卡需要管理员权限）。
     ''' </summary>
     Private Sub ProcessStart(Arguments As String)
+        If Not IsRunAsAdmin() Then
+            ProcessStartElevated(Arguments)
+            Return
+        End If
         Dim Info = New ProcessStartInfo With {
             .FileName = PathEasyTier & "联机模块.exe",
             .Arguments = Arguments,
@@ -790,6 +1287,97 @@ ForcedPass:
         ProcessCore.Start()
         ProcessCore.BeginOutputReadLine()
         ProcessCore.BeginErrorReadLine()
+    End Sub
+
+    '提权启动相关
+    Private Shared ElevateDir As String
+    Private Shared ElevateStopFile As String
+    Private Shared ElevateLogPath As String
+    Private Shared ElevateProcess As Process
+    Private Shared ElevateReader As Thread
+    Private Shared ElevateStopFlag As Boolean
+
+    ''' <summary>
+    ''' 通过临时释放的、带管理员清单的启动器来拉起联机模块。
+    ''' 该启动器只做三件事：提权启动 EasyTier、把输出写进日志文件、收到停止信号后结束它。
+    ''' </summary>
+    Private Sub ProcessStartElevated(Arguments As String)
+        ElevateDir = Paths.AppDataThenName & "Elevate\"
+        If Not IO.Directory.Exists(ElevateDir) Then IO.Directory.CreateDirectory(ElevateDir)
+        Dim ShellExe As String = Paths.Base & "PCLAdminLaunch.exe"
+        If Not IO.File.Exists(ShellExe) Then Throw New Exception("联机模块的提权启动器缺失，请重新下载启动器后再试")
+        '释放提权启动器。若上一次的副本正被占用（如杀毒软件扫描、残留进程），改用带序号的新名称，避免整个联机失败
+        Dim LocalExe As String = ElevateDir & "PCLAdminLaunch.exe"
+        Dim Copied As Boolean = False
+        For Attempt As Integer = 0 To 3
+            If Attempt > 0 Then LocalExe = ElevateDir & $"PCLAdminLaunch-{GetUuid()}.exe"
+            Try
+                IO.File.Copy(ShellExe, LocalExe, True)
+                Copied = True
+                Exit For
+            Catch ex As Exception
+                Logger.Warn(ex, $"释放提权启动器失败（第 {Attempt + 1} 次，{LocalExe}）")
+            End Try
+        Next
+        If Not Copied Then Throw New Exception("无法释放联机模块的提权启动器，请关闭杀毒软件后重试")
+        ElevateStopFile = ElevateDir & "stop.signal"
+        ElevateLogPath = ElevateDir & "easytier.log"
+        Dim ArgsFile As String = ElevateDir & "args.txt"
+        For Each F As String In {ElevateStopFile, ElevateLogPath, ArgsFile}
+            Try
+                If IO.File.Exists(F) Then IO.File.Delete(F)
+            Catch
+            End Try
+        Next
+        IO.File.WriteAllText(ArgsFile, Arguments, Encoding.UTF8)
+        Logger.Info($"正在以管理员权限启动 EasyTier：{Arguments}")
+        McDebugLog("准备以管理员权限启动联机模块，已释放提权启动器到：" & ElevateDir)
+        ElevateStopFlag = False
+        Dim TargetExe As String = PathEasyTier & "联机模块.exe"
+        Dim ArgLine As String = """" & ElevateStopFile & """ """ & TargetExe & """ """ & ArgsFile & """ """ & ElevateLogPath & """"
+        ElevateProcess = Process.Start(New ProcessStartInfo(LocalExe, ArgLine) With {
+            .UseShellExecute = True,
+            .Verb = "runas",
+            .WindowStyle = ProcessWindowStyle.Hidden
+        })
+        '轮询日志文件
+        ElevateReader = New Thread(
+            Sub()
+                Dim Pos As Long = 0
+                Dim ErrorReported As Boolean = False
+                Do While Not ElevateStopFlag
+                    Try
+                        If IO.File.Exists(ElevateLogPath) Then
+                            Using Fs As New IO.FileStream(ElevateLogPath, IO.FileMode.Open, IO.FileAccess.Read, IO.FileShare.ReadWrite)
+                                If Fs.Length > Pos Then
+                                    Fs.Position = Pos
+                                    'leaveOpen 必须为 True，否则 StreamReader 关闭时会连带关闭 Fs，之后读 Position 会抛出无法访问已关闭的文件
+                                    Using Sr As New IO.StreamReader(Fs, Encoding.UTF8, True, 1024, leaveOpen:=True)
+                                        Do While Not Sr.EndOfStream
+                                            Dim L As String = Sr.ReadLine()
+                                            If L Is Nothing Then Exit Do
+                                            If L.StartsWithF("__EXIT__") OrElse L.StartsWithF("__ERROR__") Then Continue Do
+                                            ProcessLogLine(L)
+                                        Loop
+                                    End Using
+                                    Pos = Fs.Position
+                                End If
+                            End Using
+                        End If
+                    Catch ex As ObjectDisposedException
+                        '进程结束时的正常现象，忽略
+                    Catch ex As IO.IOException
+                        '文件正被写入，下一轮重试即可
+                    Catch ex As Exception
+                        If Not ErrorReported Then
+                            ErrorReported = True
+                            McDebugLog("读取联机模块日志失败：" & ex.Message, LogLevel.Warn)
+                        End If
+                    End Try
+                    Thread.Sleep(200)
+                Loop
+            End Sub) With {.IsBackground = True, .Name = "联机模块日志"}
+        ElevateReader.Start()
     End Sub
     Private Sub ProcessLogLine(Line As String)
         '记录日志
@@ -911,9 +1499,41 @@ ForcedPass:
     ''' 若在加载完成后连续获取失败 3 次，则会强制断开连接。
     ''' </summary>
     Private RefreshPeerLoader As New LoaderTask(Of Integer, List(Of Peer))("EasyTier CLI", AddressOf RefreshPeer)
+    ''' <summary>
+    ''' 调用联机模块 CLI 并捕获输出，超时返回空串。
+    ''' </summary>
+    Private Function RunCli(Args As String) As String
+        Dim ExePath As String = PathEasyTier & "联机模块 CLI.exe"
+        If Not FileUtils.Exists(ExePath) Then Return ""
+        Dim Psi As New ProcessStartInfo With {
+            .FileName = ExePath,
+            .Arguments = Args,
+            .UseShellExecute = False,
+            .CreateNoWindow = True,
+            .RedirectStandardOutput = True,
+            .RedirectStandardError = True,
+            .StandardOutputEncoding = Encoding.UTF8
+        }
+        Dim P As Process = Process.Start(Psi)
+        Dim OutTask = P.StandardOutput.ReadToEndAsync()
+        Dim ErrTask = P.StandardError.ReadToEndAsync()
+        If Not P.WaitForExit(3000) Then
+            Try
+                P.Kill()
+            Catch
+            End Try
+        End If
+        Dim OutText As String = If(OutTask.Wait(3000), OutTask.Result, "")
+        Dim ErrText As String = If(ErrTask.Wait(500), ErrTask.Result, "")
+        If String.IsNullOrWhiteSpace(OutText) Then
+            Dim ExitCode As String = If(P.HasExited, P.ExitCode.ToString(), "未退出")
+            McDebugLog($"联机模块 CLI 无输出（退出码 {ExitCode}，参数 {Args}）：{If(ErrText, "").Trim}", LogLevel.Warn)
+        End If
+        Return OutText
+    End Function
     Private Sub RefreshPeer()
         Try
-            Dim CliResult = "" 'StartProcessAndGetOutput(PathEasyTier & "联机模块 CLI.exe", $"-o json -p 127.0.0.1:{RPCPort} peer", 2000, Encoding:=Encoding.UTF8, PrintLog:=False)
+            Dim CliResult As String = RunCli($"-o json -p 127.0.0.1:{RPCPort} peer")
             '解析
             If Not CliResult.Contains("lat_ms") Then Throw New Exception("CLI 调用失败：" & vbCrLf & CliResult)
             If GetUuid() Mod If(ModeDebug, 23, 103) = 0 Then Logger.Info($"CLI 输出抽样：{vbCrLf}{CliResult}")
@@ -1028,6 +1648,9 @@ ForcedPass:
             Sub()
                 'Logo 旋转动画
                 AniStart(AaRotateTransform(ImgFinishLogo, 500, 5000), "Link Logo Rotation")
+                '房间面板
+                RefreshRoomPanel()
+                If RoomPanelShown Then Return '房间面板已经显示全部信息，无需继续更新结果卡片
                 'Ping
                 Dim Ping As Double = GetPeerPing()
                 Dim Connecting As Boolean = Ping Mod 500 = 0 OrElse $"{Ping:0.0}" = "1.0" OrElse FailCount > 0
@@ -1095,7 +1718,7 @@ ForcedPass:
             Try
                 Static BroadcastSocket As New Socket(SocketType.Dgram, ProtocolType.Udp)
                 BroadcastSocket.SendTo(
-                    Encoding.UTF8.GetBytes($"[MOTD]PCL 联机房间[/MOTD][AD]{ClientPort}[/AD]"),
+                    Encoding.UTF8.GetBytes($"[MOTD]PCL（改版）联机房间[/MOTD][AD]{ClientPort}[/AD]"),
                     SocketFlags.None,
                     New IPEndPoint(IPAddress.Loopback, 4445))
             Catch ex As Exception
@@ -1107,6 +1730,12 @@ ForcedPass:
     ''' 检查联机模块是否崩溃。
     ''' </summary>
     Private Sub CheckCrash()
+        '提权模式：以提权壳进程是否存活为准
+        If ElevateProcess IsNot Nothing Then
+            If Not ElevateProcess.HasExited Then Return
+            Panic("联机模块已崩溃", "近期日志：" & vbCrLf & LogHistory.Join(vbCrLf))
+            Return
+        End If
         If ProcessCore IsNot Nothing AndAlso Not ProcessCore.HasExited Then Return
         Panic("联机模块已崩溃", "近期日志：" & vbCrLf & LogHistory.Join(vbCrLf))
     End Sub

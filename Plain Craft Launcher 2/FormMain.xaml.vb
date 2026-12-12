@@ -1,4 +1,4 @@
-Imports System.ComponentModel
+﻿Imports System.ComponentModel
 Imports System.Windows.Interop
 
 Public Class FormMain
@@ -15,7 +15,7 @@ Public Class FormMain
                 FeatureCount += 1
             End If
             If LastVersion < 417 Then 'Release 2.99.1.0
-                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "优化：重做 PCL 的更新流程，以减少流量消耗、提高安全性"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "优化：重做PCL（改版）的更新流程，以减少流量消耗、提高安全性"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "优化：增加签名校验、警告弹窗等，以提高安全性"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(1, "修复：多个安全性优化与修复"))
                 FeatureCount += 16
@@ -120,7 +120,7 @@ Public Class FormMain
                 FeatureCount += 1
             End If
             If LastVersion < 418 Then 'Snapshot 2.99.1.0
-                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "优化：重做 PCL 的更新流程，以减少流量消耗、提高安全性"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "优化：重做PCL（改版）的更新流程，以减少流量消耗、提高安全性"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "优化：增加签名校验、警告弹窗等，以提高安全性"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(1, "修复：多个安全性优化与修复"))
                 FeatureCount += 16
@@ -444,8 +444,8 @@ Public Class FormMain
             If Settings.Get(Of Integer)("SystemEulaVersion") < EulaVersion Then
                 Select Case MyMsgBox(
                     If(Settings.Get(Of Integer)("SystemEulaVersion") = 0,
-                        "在使用 PCL 前，请先阅读用户协议与免责声明。",
-                        $"PCL 的用户协议与免责声明已更新。{vbCrLf}请阅读更新后的用户协议与免责声明。"),
+                        "在使用PCL（改版）前，请先阅读用户协议与免责声明。",
+                        $"PCL（改版）的用户协议与免责声明已更新。{vbCrLf}请阅读更新后的用户协议与免责声明。"),
                         "协议授权", "同意", "拒绝", "查看用户协议与免责声明",
                         Button3Action:=Sub() OpenWebsite("https://shimo.im/docs/rGrd8pY8xWkt6ryW"))
                     Case 1
@@ -473,14 +473,14 @@ Public Class FormMain
             End Try
             '上报
             Telemetry("启动")
-            '开源版本提示
-            If VersionBranchMain = "OpenSource" Then
-                MyMsgBox($"这是基于 PCL 源码二次编译的自用版本（PCL 云启）。{vbCrLf}{vbCrLf}" &
+            '开源版本提示（仅在首次启动时展示一次）
+            If VersionBranchMain = "OpenSource" AndAlso Settings.Get(Of Integer)("SystemCount") <= 1 Then
+                MyMsgBox($"这是基于 PCL 源码二次编译的自用版本（PCL（改版））。{vbCrLf}{vbCrLf}" &
                          $"与官方版本相比：{vbCrLf}" &
                          $"- CurseForge API 调用：需要自行申请 API Key 后填入 ModSecret.vb{vbCrLf}" &
                          $"- 正版登录：需要自行向微软申请 Client ID 后填入 ModSecret.vb{vbCrLf}" &
                          $"- 更新与联网通知：为避免滥用隐患，未包含{vbCrLf}" &
-                         $"- 百宝箱、主题切换：已恢复可用", "关于本版本")
+                         $"- 百宝箱、主题切换、联机：已恢复可用", "关于本版本")
             End If
         End Sub, "初始化", ThreadPriority.Lowest)
 
@@ -1273,6 +1273,7 @@ Public Class FormMain
         OtherHelp = 0
         OtherAbout = 1
         OtherTest = 2
+        OtherConvert = 3
         InstanceOverall = 0
         InstanceSetup = 1
         InstanceModify = 2

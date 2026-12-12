@@ -1,4 +1,4 @@
-
+﻿
 
 #Region "附加属性"
 
@@ -390,9 +390,9 @@ Public Class CustomEvent
             Location = RelativeUrl
             Logger.Info($"自定义事件中由绝对路径{Type}：{Location}")
         ElseIf FileUtils.Exists(Paths.Base & "PCL\" & RelativeUrl) Then
-            '相对 PCL 文件夹的路径
+            '相对PCL（改版）文件夹的路径
             Location = Paths.Base & "PCL\" & RelativeUrl
-            Logger.Info($"自定义事件中由相对 PCL 文件夹的路径{Type}：{Location}")
+            Logger.Info($"自定义事件中由相对PCL（改版）文件夹的路径{Type}：{Location}")
         ElseIf FileUtils.Exists(Paths.Base & "PCL\Help\" & RelativeUrl) Then
             '相对 PCL 本地帮助文件夹的路径
             Location = Paths.Base & "PCL\Help\" & RelativeUrl

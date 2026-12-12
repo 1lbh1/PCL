@@ -1,4 +1,4 @@
-Public Module ModDownloadLib
+﻿Public Module ModDownloadLib
 
 #Region "Minecraft 下载"
 
@@ -96,7 +96,7 @@ Public Module ModDownloadLib
             Else
                 NewItem.Info = Entry("lore").ToString
             End If
-            If Entry("url").ToString.Contains("pcl") Then NewItem.Info = "[PCL 特供下载] " & NewItem.Info
+            If Entry("url").ToString.Contains("pcl") Then NewItem.Info = "[PCL（改版）特供下载] " & NewItem.Info
             AddHandler NewItem.Click, OnClick
             '建立菜单
             If IsSaveOnly Then
@@ -185,7 +185,7 @@ Public Module ModDownloadLib
 $"@echo off
 title {Id} 原版服务端
 echo 如果服务端立即停止，请右键编辑该脚本，将下一行开头的 java 替换为适合该 Minecraft 版本的完整 java.exe 的路径。
-echo 你可以在 PCL 的 [设置 → 启动选项] 中查看已安装的 java，所需的 java.exe 一般在其中的 bin 文件夹下。
+echo 你可以在PCL（改版）的 [设置 → 启动选项] 中查看已安装的 java，所需的 java.exe 一般在其中的 bin 文件夹下。
 echo ------------------------------
 echo 如果提示 ""You need to agree to the EULA in order to run the server""，请打开 eula.txt，按说明阅读并同意 Minecraft EULA 后，将该文件最后一行中的 eula=false 改为 eula=true。
 echo ------------------------------
@@ -1778,7 +1778,7 @@ Retry:
         Dim LoaderList As New List(Of LoaderBase)
         Dim ManagedFileSources As New Dictionary(Of String, String)
         '添加忽略标识
-        LoaderList.Add(New LoaderTask(Of Integer, Integer)("添加忽略标识", Sub() FileUtils.Write(VersionFolder & ".pclignore", "用于临时地在 PCL 的版本列表中屏蔽此版本。")) With {.Show = False})
+        LoaderList.Add(New LoaderTask(Of Integer, Integer)("添加忽略标识", Sub() FileUtils.Write(VersionFolder & ".pclignore", "用于临时地在PCL（改版）的版本列表中屏蔽此版本。")) With {.Show = False})
         'Fabric API
         If Request.Components.FabricApiVersion IsNot Nothing Then
             Dim DownloadFile = Request.FabricApi.ToNetFile(ModsTempFolder, ResourceVersion.DownloadReason.Dependency, Request.Components.MinecraftVersion, ModLoaders.Fabric)
@@ -1864,7 +1864,7 @@ Retry:
         LoaderList.Add(New LoaderTask(Of Integer, Integer)("记录安装清单",
         Sub()
             Dim ManagedFiles As New List(Of McInstallManifest.ManagedFile)
-            '记录由 PCL 管理的 Mod 信息
+            '记录由PCL（改版）管理的 Mod 信息
             For Each Entry In ManagedFileSources
                 Dim RelativePath = Entry.Value.Substring(ModsTempFolder.Length)
                 Dim FullPath = PathUtils.ForCompare(Path.Combine(TargetFolder, "mods", RelativePath))

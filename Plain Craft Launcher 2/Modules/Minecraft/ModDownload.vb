@@ -1,4 +1,4 @@
-Public Module ModDownload
+﻿Public Module ModDownload
 
 #Region "DlClient* | Minecraft 客户端"
 
@@ -275,7 +275,7 @@ Public Module ModDownload
         Try
             Dim Versions As JArray = Json("versions")
             If Versions.Count < 200 Then Throw New Exception("获取到的版本列表长度不足（" & Json.ToString & "）")
-            '添加 PCL 特供项
+            '添加PCL（改版）特供项
             If FileUtils.Exists(PathTemp & "Cache\download.json") Then Versions.Merge(FileUtils.ReadAsJson(PathTemp & "Cache\download.json"))
             '检查是否有要求的版本（#5195）
             If Not String.IsNullOrEmpty(Loader.Input) Then

@@ -1,4 +1,4 @@
-Imports NAudio.Wave
+﻿Imports NAudio.Wave
 
 Public Module ModMusic
 
@@ -313,11 +313,11 @@ Public Module ModMusic
         Catch ex As Exception
             Logger.Warn(ex, $"播放音乐出现内部错误（{MusicCurrent}）")
             If TypeOf ex Is NAudio.MmException AndAlso ex.Message.Contains("AlreadyAllocated") Then
-                Hint("你的音频设备正被其他程序占用。请在关闭占用的程序后重启 PCL，才能恢复音乐播放功能！", HintType.Red)
+                Hint("你的音频设备正被其他程序占用。请在关闭占用的程序后重启PCL（改版），才能恢复音乐播放功能！", HintType.Red)
                 Thread.Sleep(1000000000)
             End If
             If TypeOf ex Is NAudio.MmException AndAlso (ex.Message.Contains("NoDriver") OrElse ex.Message.Contains("BadDeviceId")) Then
-                Hint("由于音频设备变更，音乐播放功能在重启 PCL 后才能恢复！", HintType.Red)
+                Hint("由于音频设备变更，音乐播放功能在重启PCL（改版）后才能恢复！", HintType.Red)
                 Thread.Sleep(1000000000)
             End If
             If Not ({"wav", "mp3", "flac"}.Contains(PathUtils.GetExtension(MusicCurrent))) OrElse

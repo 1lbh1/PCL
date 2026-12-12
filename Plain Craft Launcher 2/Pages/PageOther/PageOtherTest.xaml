@@ -1,4 +1,4 @@
-<local:MyPageRight x:Class="PageOtherTest"
+﻿<local:MyPageRight x:Class="PageOtherTest"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -27,7 +27,7 @@
             <local:MyCard Title="下载自定义文件" Margin="0,0,0,14">
                 <StackPanel Margin="25,40,25,18">
                     <TextBlock TextWrapping="Wrap" FontSize="13" LineHeight="21"
-                               Text="使用 PCL 的高速多线程下载引擎下载任意文件。请注意，部分网站（例如百度网盘）可能会报错 (403) 已禁止，无法正常下载。" />
+                               Text="使用PCL（改版）的高速多线程下载引擎下载任意文件。请注意，部分网站（例如百度网盘）可能会报错 (403) 已禁止，无法正常下载。" />
                     <Grid Margin="0,16,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" SharedSizeGroup="Name" />
@@ -47,7 +47,9 @@
 
                         <TextBlock Grid.Row="2" Grid.Column="0" Text="保存到" VerticalAlignment="Center" HorizontalAlignment="Left" FontSize="13" Margin="0,0,25,0" />
                         <local:MyTextBox Grid.Row="2" Grid.Column="1" x:Name="TextFolder" MaxLength="1000" ShowValidateResult="False" />
-                        <local:MyButton Grid.Row="2" Grid.Column="2" x:Name="BtnSelectFolder" Text="选择" Width="60" ColorType="Highlight" Margin="10,0,0,0" />
+                        <TextBlock Grid.Row="2" Grid.Column="2" x:Name="LabSelectFolder" Text="选择" FontSize="13"
+                                   VerticalAlignment="Center" HorizontalAlignment="Center" Cursor="Hand"
+                                   Foreground="{DynamicResource ColorBrush1}" Margin="10,0,0,0" />
 
                         <TextBlock Grid.Row="4" Grid.Column="0" Text="文件名" VerticalAlignment="Center" HorizontalAlignment="Left" FontSize="13" Margin="0,0,25,0" />
                         <local:MyTextBox Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" x:Name="TextFileName" MaxLength="260" ShowValidateResult="False" />

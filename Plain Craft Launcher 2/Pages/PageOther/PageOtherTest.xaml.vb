@@ -351,7 +351,15 @@ Retry:
         End Try
     End Sub
 
-    Private Sub BtnSelectFolder_Click() Handles BtnSelectFolder.Click
+    Private Sub LabSelectFolder_MouseEnter(sender As Object, e As MouseEventArgs) Handles LabSelectFolder.MouseEnter
+        LabSelectFolder.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrush3")
+    End Sub
+
+    Private Sub LabSelectFolder_MouseLeave(sender As Object, e As MouseEventArgs) Handles LabSelectFolder.MouseLeave
+        LabSelectFolder.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrush1")
+    End Sub
+
+    Private Sub LabSelectFolder_MouseLeftButtonUp(sender As Object, e As MouseButtonEventArgs) Handles LabSelectFolder.MouseLeftButtonUp
         Dim result As List(Of String) = Dialogs.SelectFolder("选择下载文件的保存位置", False, TextFolder.Text)
         If result.Count = 0 Then Return
         TextFolder.Text = result(0)
@@ -421,8 +429,30 @@ Retry:
         Return GetRandomHint()
     End Function
 
+    '回声洞：点击后先清空，再逐字快速显示
+    Private EchoSource As String = ""
+    Private EchoIndex As Integer = 0
+    Private EchoTimer As System.Windows.Threading.DispatcherTimer = Nothing
+
     Private Sub TextEchoTip_MouseLeftButtonUp(sender As Object, e As MouseButtonEventArgs) Handles TextEchoTip.MouseLeftButtonUp
-        MyMsgBox(GetRandomCave(), "回声洞")
+        EchoSource = GetRandomCave()
+        EchoIndex = 0
+        TextEchoTip.Text = ""
+        If EchoTimer Is Nothing Then
+            EchoTimer = New System.Windows.Threading.DispatcherTimer With {.Interval = New TimeSpan(0, 0, 0, 0, 8)}
+            AddHandler EchoTimer.Tick, AddressOf EchoTick
+        End If
+        EchoTimer.Stop()
+        EchoTimer.Start()
+    End Sub
+
+    Private Sub EchoTick(sender As Object, e As EventArgs)
+        If EchoIndex >= EchoSource.Length Then
+            EchoTimer.Stop()
+            Return
+        End If
+        EchoIndex = Math.Min(EchoSource.Length, EchoIndex + 3)
+        TextEchoTip.Text = EchoSource.Substring(0, EchoIndex)
     End Sub
 
 #End Region

@@ -1,8 +1,8 @@
-'由于包含加解密等安全信息，本文件中的部分代码已被删除
+﻿'由于包含加解密等安全信息，本文件中的部分代码已被删除
 
 Friend Module ModSecret
 
-    '标注 PCL 的不同分支，仅用于替换标记
+    '标注PCL（改版）的不同分支，仅用于替换标记
     Public Const VersionBranchMain As String = "OpenSource"
     '在开源版的注册表与常规版的注册表隔离，以防数据冲突
     Public Const RegFolder As String = "PCLDebug"
@@ -146,8 +146,114 @@ Friend Module ModSecret
 
 #Region "更新"
 
+    Friend Const UpdateRepo As String = "1lbh1/PCL-Cloud"
+
     Friend Sub UpdateCheckByButton()
-        Hint("该版本中不包含更新功能……")
+        Hint("正在检查更新……")
+        RunInNewThread(
+            Sub()
+                Try
+                    Dim Raw As String
+                    Using Wc As New Net.WebClient()
+                        Wc.Headers.Add("User-Agent", $"PCL-Beta/{VersionBaseName}")
+                        Wc.Headers.Add("Accept", "application/vnd.github+json")
+                        Raw = Wc.DownloadString($"https://api.github.com/repos/{UpdateRepo}/releases/latest")
+                    End Using
+                    Dim Obj As JObject = JObject.Parse(Raw)
+                    Dim Tag As String = If(Obj("tag_name")?.ToString, "").Trim().TrimStart("v"c, "V"c)
+                    Dim PageUrl As String = If(Obj("html_url")?.ToString, "")
+                    If Tag = "" Then Throw New Exception("远端未返回版本号")
+                    Dim LocalVer As Version = Nothing
+                    Version.TryParse(VersionBaseName, LocalVer)
+                    Dim RemoteVer As Version = Nothing
+                    Version.TryParse(Tag, RemoteVer)
+                    If RemoteVer IsNot Nothing AndAlso LocalVer IsNot Nothing AndAlso RemoteVer > LocalVer Then
+                        Dim Target As String = If(PageUrl = "", $"https://github.com/{UpdateRepo}/releases", PageUrl)
+                        '挑选更新包：优先 zip，其次 exe
+                        Dim DownUrl As String = "", AssetName As String = ""
+                        Dim Assets As JArray = TryCast(Obj("assets"), JArray)
+                        If Assets IsNot Nothing Then
+                            For Each A In Assets
+                                Dim Name As String = If(A("name")?.ToString, "")
+                                Dim Url As String = If(A("browser_download_url")?.ToString, "")
+                                If Url = "" Then Continue For
+                                If Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) Then
+                                    DownUrl = Url : AssetName = Name
+                                    Exit For
+                                End If
+                                If DownUrl = "" AndAlso Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) Then
+                                    DownUrl = Url : AssetName = Name
+                                End If
+                            Next
+                        End If
+                        If DownUrl = "" Then
+                            MyMsgBox($"发现新版本：{Tag}{vbCrLf}该版本没有提供可自动更新的文件。{vbCrLf}是否打开下载页面手动更新？", "发现新版本", "打开页面", "以后再说",
+                                     Button1Action:=Sub() OpenWebsite(Target))
+                            Return
+                        End If
+                        If MyMsgBox($"发现新版本：{Tag}{vbCrLf}当前版本：{VersionDisplay}{vbCrLf}是否立即更新？更新完成后启动器会自动重启。", "发现新版本", "立即更新", "以后再说") <> 1 Then Return
+                        '下载并准备替换
+                        Hint("正在下载更新……")
+                        Dim UpdateFolder As String = Paths.AppDataThenName & "Update\"
+                        If Not IO.Directory.Exists(UpdateFolder) Then IO.Directory.CreateDirectory(UpdateFolder)
+                        Dim PackagePath As String = UpdateFolder & AssetName
+                        Using Wc As New Net.WebClient()
+                            Wc.Headers.Add("User-Agent", $"PCL-Beta/{VersionBaseName}")
+                            Wc.DownloadFile(DownUrl, PackagePath)
+                        End Using
+                        Dim ExecFolder As String = IO.Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName)
+                        Dim NewFolder As String = UpdateFolder & "New\"
+                        If IO.Directory.Exists(NewFolder) Then IO.Directory.Delete(NewFolder, True)
+                        IO.Directory.CreateDirectory(NewFolder)
+                        If AssetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) Then
+                            FileUtils.ExtractToDirectory(PackagePath, NewFolder)
+                            '压缩包可能套了一层目录，若只有唯一子目录且无文件则下钻一层
+                            If IO.Directory.GetFiles(NewFolder).Length = 0 Then
+                                Dim SubDirs As String() = IO.Directory.GetDirectories(NewFolder)
+                                If SubDirs.Length = 1 Then
+                                    For Each F In IO.Directory.GetFiles(SubDirs(0), "*", IO.SearchOption.AllDirectories)
+                                        Dim Rel As String = F.Substring(SubDirs(0).Length).TrimStart("\"c)
+                                        Dim Dest As String = IO.Path.Combine(NewFolder, Rel)
+                                        Dim DestDir As String = IO.Path.GetDirectoryName(Dest)
+                                        If Not IO.Directory.Exists(DestDir) Then IO.Directory.CreateDirectory(DestDir)
+                                        IO.File.Copy(F, Dest, True)
+                                    Next
+                                End If
+                            End If
+                        Else
+                            IO.File.Copy(PackagePath, NewFolder & AssetName, True)
+                        End If
+                        '写替换脚本
+                        Dim ExeName As String = IO.Path.GetFileName(Process.GetCurrentProcess().MainModule.FileName)
+                        Dim BatPath As String = UpdateFolder & "Update.bat"
+                        Dim Bat As New Text.StringBuilder()
+                        Bat.AppendLine("@echo off")
+                        Bat.AppendLine("chcp 936 >nul")
+                        Bat.AppendLine("timeout /t 3 /nobreak >nul")
+                        Bat.AppendLine($"robocopy ""{NewFolder}"" ""{ExecFolder}"" /E /XF *.pdb /R:3 /W:1 >nul")
+                        Bat.AppendLine($"start """" ""{IO.Path.Combine(ExecFolder, ExeName)}""")
+                        Bat.AppendLine("del ""%~f0""")
+                        IO.File.WriteAllText(BatPath, Bat.ToString(), Text.Encoding.Default)
+                        Hint("更新已下载完成，启动器即将重启并应用更新")
+                        Process.Start(New ProcessStartInfo("cmd.exe", "/c """ & BatPath & """") With {
+                            .UseShellExecute = False, .CreateNoWindow = True, .WindowStyle = ProcessWindowStyle.Hidden})
+                        RunInUi(Sub() FrmMain.Close())
+                    Else
+                        MyMsgBox("检查更新未检测到任何新版本。", "检查更新")
+                    End If
+                Catch ex As Net.WebException
+                    Dim Resp As Net.HttpWebResponse = TryCast(ex.Response, Net.HttpWebResponse)
+                    If Resp IsNot Nothing AndAlso Resp.StatusCode = Net.HttpStatusCode.NotFound Then
+                        MyMsgBox("检查更新未检测到任何新版本。", "检查更新")
+                    Else
+                        Logger.Error(ex, "检查更新失败")
+                        MyMsgBox("检查更新失败，请检查网络连接后重试。", "检查更新", IsWarn:=True)
+                    End If
+                Catch ex As Exception
+                    Logger.Error(ex, "检查更新失败")
+                    MyMsgBox("检查更新失败，请检查网络连接后重试。", "检查更新", IsWarn:=True)
+                End Try
+            End Sub, "UpdateCheck")
     End Sub
 
     Friend IsUpdateWaitingRestart As Boolean = False
@@ -171,7 +277,11 @@ Friend Module ModSecret
     ''' </summary>
     Public ServerConfig As JObject
 
-    Public ServerLoader As New LoaderTask(Of Integer, Integer)("PCL 配置更新", Sub() Logger.Info("该版本中不包含更新通知功能……"), Priority:=ThreadPriority.BelowNormal) With
+    Public ServerLoader As New LoaderTask(Of Integer, Integer)("PCL（改版）配置加载", Sub()
+                                                                     If ServerConfig IsNot Nothing Then Return
+                                                                     Dim Json As String = "{'Link':{'EasyTierVersion':20604,'Downloads':['https://ghfast.top/https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/easytier-windows-x86_64-v2.6.4.zip','https://gh-proxy.com/https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/easytier-windows-x86_64-v2.6.4.zip','https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/easytier-windows-x86_64-v2.6.4.zip'],'Argument':'','RandomPeer':2,'Peers':['tcp://et1.fuis.top:11010','tcp://et-cn-02.kivotos.online:11010','tcp://easytier.weiai.org.cn:11010','tcp://183.230.36.171:11010','tcp://225284.xyz:11010'],'PeersBlackList':[],'DiscoverPeerId':0,'DiscoverPeer':'tcp://et1.fuis.top:11010','MandatoryPeers':[]}}"
+                                                                     ServerConfig = JObject.Parse(Json.Replace("'", """"))
+                                                                 End Sub, Priority:=ThreadPriority.BelowNormal) With
         {.ReloadTimeout = 1000 * 60 * 60} '超时 1 小时
 
 #End Region

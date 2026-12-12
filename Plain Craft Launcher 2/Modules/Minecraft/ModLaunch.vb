@@ -1,4 +1,4 @@
-Public Module ModLaunch
+﻿Public Module ModLaunch
 
 #Region "开始"
 
@@ -81,6 +81,29 @@ Public Module ModLaunch
             End Sub)
         End If
         Logger.Log(Text, Level)
+    End Sub
+
+    ''' <summary>
+    ''' 记录调试日志。仅在调试模式下显示在主页的“调试日志”卡片中。
+    ''' </summary>
+    Public Sub McDebugLog(Text As String, Optional Level As LogLevel = LogLevel.Info)
+        Text = FilterUserName(FilterAccessToken(Text, "*"), "*")
+        If ModeDebug Then
+            Try
+                RunInUi(
+                Sub()
+                    If FrmLaunchRight Is Nothing OrElse FrmLaunchRight.LabDebugLog Is Nothing Then Return
+                    FrmLaunchRight.LabDebugLog.AppendText($"[{Date.Now:HH':'mm':'ss'.'fff}] {Text}{vbCrLf}")
+                    '避免无限增长
+                    If FrmLaunchRight.LabDebugLog.Text.Length > 30000 Then
+                        FrmLaunchRight.LabDebugLog.Text = FrmLaunchRight.LabDebugLog.Text.Substring(FrmLaunchRight.LabDebugLog.Text.Length - 20000)
+                    End If
+                End Sub)
+            Catch ex As Exception
+                '程序退出时调度器可能已经关闭，忽略即可
+            End Try
+        End If
+        Logger.Log("[调试] " & Text, Level)
     End Sub
 
     '启动状态切换
@@ -1752,10 +1775,10 @@ NextInstance:
                 If WindowsUtils.HasAdminRole() Then
                     Logger.Warn(ex, "直接调整显卡设置失败")
                 Else
-                    Logger.Warn(ex, "直接调整显卡设置失败，将以管理员权限重启 PCL 再次尝试")
+                    Logger.Warn(ex, "直接调整显卡设置失败，将以管理员权限重启PCL（改版）再次尝试")
                     Try
                         If RunAsAdmin($"--gpu ""{McLaunchJavaSelected.JavaExePath}""") = ProcessReturnValues.TaskDone Then
-                            McLaunchLog("以管理员权限重启 PCL 并调整显卡设置成功")
+                            McLaunchLog("以管理员权限重启PCL（改版）并调整显卡设置成功")
                         Else
                             Throw New Exception("调整过程中出现异常")
                         End If
@@ -2145,7 +2168,7 @@ IgnoreCustomSkin:
         '输出信息
         McLaunchLog("")
         McLaunchLog("~ 基础参数 ~")
-        McLaunchLog("PCL 版本：" & VersionDisplay & " (" & VersionCode & ")")
+        McLaunchLog("PCL（改版）版本：" & VersionDisplay & " (" & VersionCode & ")")
         McLaunchLog($"游戏版本：{McInstanceSelected.VersionDisplayName}（{McInstanceSelected.Version.Vanilla}，Drop {McInstanceSelected.Version.Drop}{If(McInstanceSelected.Version.Reliable, "", "，无法完全确定")}）")
         McLaunchLog("资源版本：" & McAssetsGetIndexName(McInstanceSelected))
         McLaunchLog("版本继承：" & If(McInstanceSelected.InheritName = "", "无", McInstanceSelected.InheritName))
