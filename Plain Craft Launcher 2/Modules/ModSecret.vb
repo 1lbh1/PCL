@@ -153,13 +153,12 @@ Friend Module ModSecret
         RunInNewThread(
             Sub()
                 Try
-                    Dim Raw As String
-                    Using Wc As New Net.WebClient()
-                        Wc.Headers.Add("User-Agent", $"PCL-Beta/{VersionBaseName}")
-                        Wc.Headers.Add("Accept", "application/vnd.github+json")
-                        Raw = Wc.DownloadString($"https://api.github.com/repos/{UpdateRepo}/releases/latest")
-                    End Using
-                    Dim Obj As JObject = JObject.Parse(Raw)
+                    Dim Ua As String = $"PCL-Beta/{VersionBaseName}"
+                    Dim Obj As JObject = ModGithub.GetLatestRelease(UpdateRepo, Ua)
+                    If Obj Is Nothing Then
+                        MyMsgBox("检查更新未检测到任何新版本。", "检查更新")
+                        Return
+                    End If
                     Dim Tag As String = If(Obj("tag_name")?.ToString, "").Trim().TrimStart("v"c, "V"c)
                     Dim PageUrl As String = If(Obj("html_url")?.ToString, "")
                     If Tag = "" Then Throw New Exception("远端未返回版本号")
@@ -197,10 +196,7 @@ Friend Module ModSecret
                         Dim UpdateFolder As String = Paths.AppDataThenName & "Update\"
                         If Not IO.Directory.Exists(UpdateFolder) Then IO.Directory.CreateDirectory(UpdateFolder)
                         Dim PackagePath As String = UpdateFolder & AssetName
-                        Using Wc As New Net.WebClient()
-                            Wc.Headers.Add("User-Agent", $"PCL-Beta/{VersionBaseName}")
-                            Wc.DownloadFile(DownUrl, PackagePath)
-                        End Using
+                        ModGithub.DownloadFile(DownUrl, PackagePath, $"PCL-Beta/{VersionBaseName}")
                         Dim ExecFolder As String = IO.Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName)
                         Dim NewFolder As String = UpdateFolder & "New\"
                         If IO.Directory.Exists(NewFolder) Then IO.Directory.Delete(NewFolder, True)
@@ -245,6 +241,9 @@ Friend Module ModSecret
                     Dim Resp As Net.HttpWebResponse = TryCast(ex.Response, Net.HttpWebResponse)
                     If Resp IsNot Nothing AndAlso Resp.StatusCode = Net.HttpStatusCode.NotFound Then
                         MyMsgBox("检查更新未检测到任何新版本。", "检查更新")
+                    ElseIf Resp IsNot Nothing AndAlso Resp.StatusCode = Net.HttpStatusCode.Forbidden Then
+                        Logger.Error(ex, "检查更新失败")
+                        MyMsgBox("检查更新失败：接口请求太频繁了，等几分钟再试。", "检查更新", IsWarn:=True)
                     Else
                         Logger.Error(ex, "检查更新失败")
                         MyMsgBox("检查更新失败，请检查网络连接后重试。", "检查更新", IsWarn:=True)
