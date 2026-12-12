@@ -696,23 +696,41 @@ Public Class PageLinkMain
         Return Row
     End Function
 
-    Private Shared ReadOnly HeadImages As New Dictionary(Of String, System.Windows.Media.Imaging.BitmapImage)
+    Private Shared ReadOnly HeadImages As New Dictionary(Of String, ImageSource)
 
     ''' <summary>
-    ''' 获取 PCL 内置的方形 Minecraft 头像。
+    ''' 获取 PCL 内置的方形 Minecraft 头像（从 64×64 皮肤里裁出头部，而不是整张展开图）。
     ''' </summary>
-    Private Shared Function GetHeadImage(Name As String) As System.Windows.Media.Imaging.BitmapImage
+    Private Shared Function GetHeadImage(Name As String) As ImageSource
         SyncLock HeadImages
-            Dim Img As System.Windows.Media.Imaging.BitmapImage = Nothing
-            If HeadImages.TryGetValue(Name, Img) Then Return Img
+            Dim Cached As ImageSource = Nothing
+            If HeadImages.TryGetValue(Name, Cached) Then Return Cached
+            Dim Result As ImageSource = Nothing
             Try
-                Img = New System.Windows.Media.Imaging.BitmapImage(
-                    New Uri($"pack://application:,,,/Plain Craft Launcher 2;component/Images/Skins/{Name}.png", UriKind.Absolute))
-            Catch
-                Img = Nothing
+                Dim Skin As New System.Windows.Media.Imaging.BitmapImage()
+                Skin.BeginInit()
+                Skin.UriSource = New Uri($"pack://application:,,,/Plain Craft Launcher 2;component/Images/Skins/{Name}.png", UriKind.Absolute)
+                Skin.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad
+                Skin.EndInit()
+                Skin.Freeze()
+                '头部本体 8×8（皮肤坐标 8,8），再叠上帽子层 8×8（40,8）
+                Dim HeadBody As New System.Windows.Media.Imaging.CroppedBitmap(Skin, New Int32Rect(8, 8, 8, 8))
+                Dim HeadHat As New System.Windows.Media.Imaging.CroppedBitmap(Skin, New Int32Rect(40, 8, 8, 8))
+                Dim Vis As New DrawingVisual()
+                Using Dc As DrawingContext = Vis.RenderOpen()
+                    Dc.DrawImage(HeadBody, New Rect(0, 0, 8, 8))
+                    Dc.DrawImage(HeadHat, New Rect(0, 0, 8, 8))
+                End Using
+                Dim Bmp As New System.Windows.Media.Imaging.RenderTargetBitmap(8, 8, 96, 96, PixelFormats.Pbgra32)
+                Bmp.Render(Vis)
+                Bmp.Freeze()
+                Result = Bmp
+            Catch ex As Exception
+                Logger.Warn(ex, $"载入内置头像失败：{Name}")
+                Result = Nothing
             End Try
-            HeadImages(Name) = Img
-            Return Img
+            HeadImages(Name) = Result
+            Return Result
         End SyncLock
     End Function
 
@@ -887,6 +905,8 @@ Public Class PageLinkMain
             Settings.Set("LinkEasyTierVersion", ServerVersion)
         End If
         Task.Progress = 0.07
+        '联机模块文件夹里的提权启动器由 PCL 自己补全（不在下载的压缩包里）
+        EnsureAdminLauncher()
         '获取节点列表
         UpdateLoadingPage("正在获取节点列表……", "获取节点列表")
         Dim RawPeers As List(Of String)
@@ -1301,11 +1321,42 @@ ForcedPass:
     ''' 通过临时释放的、带管理员清单的启动器来拉起联机模块。
     ''' 该启动器只做三件事：提权启动 EasyTier、把输出写进日志文件、收到停止信号后结束它。
     ''' </summary>
+    ''' <summary>
+    ''' 取得联机提权启动器的路径；若联机模块文件夹里没有，就从启动器自身目录补一份进去。
+    ''' 提权启动器不随联机模块压缩包下载，必须由 PCL 自己释放。
+    ''' </summary>
+    Private Function EnsureAdminLauncher() As String
+        Dim Target As String = PathEasyTier & "PCLAdminLaunch.exe"
+        Dim Candidates As New List(Of String) From {
+            Target,
+            Paths.Base & "PCLAdminLaunch.exe",
+            IO.Path.Combine(IO.Path.GetDirectoryName(Reflection.Assembly.GetExecutingAssembly().Location), "PCLAdminLaunch.exe")
+        }
+        Dim Found As String = Nothing
+        For Each F As String In Candidates
+            If Not String.IsNullOrEmpty(F) AndAlso IO.File.Exists(F) Then
+                Found = F
+                Exit For
+            End If
+        Next
+        If Found Is Nothing Then Return Nothing
+        If IO.Path.GetFullPath(Found).ToLower <> IO.Path.GetFullPath(Target).ToLower Then
+            Try
+                If Not IO.Directory.Exists(PathEasyTier) Then IO.Directory.CreateDirectory(PathEasyTier)
+                IO.File.Copy(Found, Target, True)
+                McDebugLog("已把提权启动器补全到联机模块文件夹：" & Target)
+            Catch ex As Exception
+                Logger.Warn(ex, "补充联机提权启动器失败")
+            End Try
+        End If
+        Return If(IO.File.Exists(Target), Target, Found)
+    End Function
+
     Private Sub ProcessStartElevated(Arguments As String)
         ElevateDir = Paths.AppDataThenName & "Elevate\"
         If Not IO.Directory.Exists(ElevateDir) Then IO.Directory.CreateDirectory(ElevateDir)
-        Dim ShellExe As String = Paths.Base & "PCLAdminLaunch.exe"
-        If Not IO.File.Exists(ShellExe) Then Throw New Exception("联机模块的提权启动器缺失，请重新下载启动器后再试")
+        Dim ShellExe As String = EnsureAdminLauncher()
+        If ShellExe Is Nothing Then Throw New Exception("联机模块的提权启动器缺失，请重新下载启动器后再试")
         '释放提权启动器。若上一次的副本正被占用（如杀毒软件扫描、残留进程），改用带序号的新名称，避免整个联机失败
         Dim LocalExe As String = ElevateDir & "PCLAdminLaunch.exe"
         Dim Copied As Boolean = False

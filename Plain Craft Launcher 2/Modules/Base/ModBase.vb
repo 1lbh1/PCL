@@ -6,12 +6,12 @@ Public Module ModBase
 #Region "声明"
 
     '下列版本信息由更新器自动修改
-    Public Const VersionBaseName As String = "2.0.1" '显示用版本名
+    Public Const VersionBaseName As String = "2.1.0" '显示用版本名
     Public Const CommitHash As String = "" 'Commit Hash，由 GitHub Workflow 自动替换
 #If RELEASE Then
-    Public Const VersionCode As Integer = 421 '正式版
+    Public Const VersionCode As Integer = 430 '正式版
 #Else
-    Public Const VersionCode As Integer = 422 '快照版
+    Public Const VersionCode As Integer = 431 '快照版
 #End If
 
     '版本信息
@@ -700,6 +700,10 @@ Public Module ModBase
         ''' 是否完全匹配。
         ''' </summary>
         Public AbsoluteRight As Boolean
+        ''' <summary>
+        ''' 名称是否与搜索词完全一致（忽略空格与大小写）。
+        ''' </summary>
+        Public ExactMatch As Boolean
         Public Overrides Function ToString() As String
             Return Math.Round(Similarity, 3) & " - " & Item.ToString()
         End Function
@@ -735,25 +739,41 @@ Public Module ModBase
         Dim Candidates As New List(Of SearchEntry(Of T))
         For Each Entry In Entries
             Entry.Similarity = SearchSimilarityWeighted(Entry.SearchSource, Query)
+            '名称包含：按空格分割的每一段都出现在某个别名里
             Entry.AbsoluteRight =
-                QueryParts.All( '对于按空格分割的每一段
-                Function(QueryPart) Entry.SearchSource.Any( '若与任意一个搜索源完全匹配，则标记为完全匹配项
+                QueryParts.All(
+                Function(QueryPart) Entry.SearchSource.Any(
                 Function(Source) Source.Aliases.Any(
                 Function([Alias]) [Alias].Replace(" ", "").ContainsIgnoreCase(QueryPart))))
+            '名称完全一致：某段与某个别名一模一样（忽略空格与大小写）
+            Entry.ExactMatch =
+                QueryParts.All(
+                Function(QueryPart) Entry.SearchSource.Any(
+                Function(Source) Source.Aliases.Any(
+                Function([Alias]) [Alias].Replace(" ", "").Equals(QueryPart, StringComparison.OrdinalIgnoreCase))))
             If Entry.AbsoluteRight OrElse Entry.Similarity >= MinBlurSimilarity Then Candidates.Add(Entry)
         Next
-        '按照相似度进行排序
-        Candidates = Candidates.SortByComparison(Function(Left, Right) If(Left.AbsoluteRight <> Right.AbsoluteRight, Left.AbsoluteRight, Left.Similarity > Right.Similarity))
-        '返回结果
+
+        '第一优先：名字完全对得上
+        Dim ExactList As List(Of SearchEntry(Of T)) = Candidates.Where(Function(E) E.ExactMatch).ToList()
+        If ExactList.Any Then
+            Return ExactList.SortByComparison(Function(Left, Right) Left.Similarity > Right.Similarity)
+        End If
+
+        '第二优先：名字里包含关键词
+        Dim ContainList As List(Of SearchEntry(Of T)) = Candidates.Where(Function(E) E.AbsoluteRight).ToList()
+        If ContainList.Any Then
+            Return ContainList.SortByComparison(Function(Left, Right) Left.Similarity > Right.Similarity)
+        End If
+
+        '最后才模糊找相似，取相似度最高的一小批
+        Dim BlurList As List(Of SearchEntry(Of T)) = Candidates.SortByComparison(Function(Left, Right) Left.Similarity > Right.Similarity)
         Dim BlurCount As Integer = 0
-        For Each Entry In Candidates
-            If Entry.AbsoluteRight Then
-                ResultList.Add(Entry) '完全匹配，直接加入
-            Else
-                If BlurCount = MaxBlurCount Then Exit For
-                ResultList.Add(Entry)
-                BlurCount += 1 '模糊结果计数
-            End If
+        For Each Entry In BlurList
+            If Entry.Similarity < MinBlurSimilarity Then Exit For
+            ResultList.Add(Entry)
+            BlurCount += 1
+            If BlurCount >= MaxBlurCount Then Exit For
         Next
         Return ResultList
     End Function

@@ -1,0 +1,49 @@
+﻿<local:MyPageRight
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:PCL" x:Class="PageOtherStore"
+    PanScroll="PanBack">
+    <local:MyScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" x:Name="PanBack">
+        <StackPanel Margin="25,10">
+            <local:MyCard Margin="0,15" Title="PCL 资源中心">
+                <StackPanel Margin="21,40,21,16">
+                    <TextBlock x:Name="LabStatus" Text="正在检查 GitHub 连接……" TextWrapping="Wrap" FontSize="13" LineHeight="22" />
+                    <TextBlock Text="分类" Margin="0,14,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <StackPanel Orientation="Horizontal">
+                        <local:MyRadioBox x:Name="RadioMod" Text="模组" Checked="True" />
+                        <local:MyRadioBox x:Name="RadioPack" Text="整合包" Margin="14,0,0,0" />
+                        <local:MyRadioBox x:Name="RadioData" Text="数据包" Margin="14,0,0,0" />
+                        <local:MyRadioBox x:Name="RadioResource" Text="资源包" Margin="14,0,0,0" />
+                        <local:MyRadioBox x:Name="RadioShader" Text="光影" Margin="14,0,0,0" />
+                    </StackPanel>
+                    <TextBlock Text="名称" Margin="0,14,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <local:MyTextBox x:Name="TextName" Height="32" MaxLength="60" />
+                    <TextBlock Text="介绍" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <local:MyTextBox x:Name="TextDesc" Height="76" MaxLength="500" />
+                    <TextBlock Text="标签（用逗号分隔）" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <local:MyTextBox x:Name="TextTags" Height="32" MaxLength="120" />
+                    <TextBlock Text="支持的 MC 版本（必填，多个用逗号分隔）" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <local:MyTextBox x:Name="TextMcVer" Height="32" MaxLength="80" HintText="例如 1.20.1, 1.21.4, 26.1" />
+                    <TextBlock Text="加载器（必填）" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <local:MyComboBox x:Name="ComboLoader" Height="32" />
+
+                    <local:MyCheckBox x:Name="CheckChinese" Text="此作品已支持中文" Margin="0,16,0,0" />
+                    <local:MyCheckBox x:Name="CheckAgree" Text="若尚无汉化，我同意由 PCL 资源中心为该作品提供汉化" Margin="0,10,0,0" />
+                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                        <local:MyButton x:Name="BtnPickFile" Text="选择文件" Width="120" />
+                        <local:MyButton x:Name="BtnUpload" Text="上传" Width="120" Margin="10,0,0,0" ColorType="Highlight" />
+                        <local:MyButton x:Name="BtnRefresh" Text="刷新列表" Width="120" Margin="10,0,0,0" />
+                    </StackPanel>
+                    <TextBlock x:Name="LabFile" Text="尚未选择文件" Margin="0,12,0,0" FontSize="12" Foreground="{DynamicResource ColorBrush2}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="LabLog" Margin="0,10,0,0" FontSize="12.5" TextWrapping="Wrap" />
+                </StackPanel>
+            </local:MyCard>
+            <local:MyCard Margin="0,0,0,25" Title="已上传资源">
+                <StackPanel Margin="21,40,21,16">
+                    <TextBlock x:Name="LabListEmpty" Text="还没有内容，点上面的刷新列表看看" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <StackPanel x:Name="PanList" />
+                </StackPanel>
+            </local:MyCard>
+        </StackPanel>
+    </local:MyScrollViewer>
+</local:MyPageRight>

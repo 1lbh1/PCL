@@ -1,4 +1,4 @@
-Imports System.Collections.ObjectModel
+﻿Imports System.Collections.ObjectModel
 Imports System.Windows.Interop
 Imports System.Windows.Threading
 
@@ -398,6 +398,7 @@ EndHint:
     Public FrmOtherAbout As PageOtherAbout
     Public FrmOtherTest As PageOtherTest
     Public FrmOtherConvert As PageDatumConvert
+    Public FrmOtherStore As PageOtherStore
 
     '登录页面声明
     Public FrmLoginLegacy As PageLoginLegacy

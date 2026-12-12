@@ -61,6 +61,12 @@
         PageChange(FormMain.PageSubType.OtherConvert)
     End Sub
 
+    '资源中心同样使用独立编号
+    Private Sub ItemStore_Check(sender As Object, e As RouteEventArgs) Handles ItemStore.Check
+        If ItemStore.Tag Is Nothing Then Return
+        PageChange(FormMain.PageSubType.OtherStore)
+    End Sub
+
     Public Function PageGet(Optional ID As FormMain.PageSubType = -1)
         If ID = -1 Then ID = PageID
         Select Case ID
@@ -76,6 +82,9 @@
             Case FormMain.PageSubType.OtherConvert
                 If FrmOtherConvert Is Nothing Then FrmOtherConvert = New PageDatumConvert
                 Return FrmOtherConvert
+            Case FormMain.PageSubType.OtherStore
+                If FrmOtherStore Is Nothing Then FrmOtherStore = New PageOtherStore
+                Return FrmOtherStore
             Case Else
                 Throw New Exception("未知的更多子页面种类：" & ID)
         End Select
