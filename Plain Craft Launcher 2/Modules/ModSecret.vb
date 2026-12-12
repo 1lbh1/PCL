@@ -179,27 +179,41 @@ Friend Module ModSecret
                     If MyMsgBox(Tip, "发现新版本", "立即更新", "以后再说") <> 1 Then Return
 
                     Hint("正在下载更新……")
-                    Dim UpdateFolder As String = Paths.AppDataThenName & "Update\"
-                    If Not IO.Directory.Exists(UpdateFolder) Then IO.Directory.CreateDirectory(UpdateFolder)
-                    Dim PackageName As String = IO.Path.GetFileName(New Uri(Info.Url).LocalPath)
-                    If PackageName = "" Then PackageName = "PCLUpdate.exe"
-                    '用带时间戳的文件名，避免上次留下的同名包被别的进程占着导致“文件正在使用”
-                    PackageName = IO.Path.GetFileNameWithoutExtension(PackageName) & "-" & Date.Now.ToString("MMddHHmmss") & ".exe"
-                    Dim PackagePath As String = UpdateFolder & PackageName
-                    If IO.File.Exists(PackagePath) Then
+                    '更新包放在独立文件夹里，更新流程走完自己删干净；优先用空间大的盘
+                    Dim UpdateRoot As String = ""
+                    Dim DriveList As String() = {"D:\", "E:\", "F:\", "C:\"}
+                    For Each Drive As String In DriveList
                         Try
-                            IO.File.Delete(PackagePath)
-                        Catch
-                        End Try
-                    End If
-                    '顺手清一下以前留下的旧包，删不掉就跳过
-                    For Each OldFile As String In IO.Directory.GetFiles(UpdateFolder, "*.exe")
-                        Try
-                            IO.File.Delete(OldFile)
+                            Dim TestPath As String = Drive & "PCLUpdateTemp\"
+                            IO.Directory.CreateDirectory(TestPath)
+                            IO.File.WriteAllText(TestPath & "writetest.tmp", "1")
+                            IO.File.Delete(TestPath & "writetest.tmp")
+                            UpdateRoot = TestPath
+                            Exit For
                         Catch
                         End Try
                     Next
-                    ModGithub.DownloadFile(Info.Url, PackagePath, $"PCL-Beta/{VersionBaseName}")
+                    If UpdateRoot = "" Then UpdateRoot = IO.Path.Combine(IO.Path.GetTempPath(), "PCLUpdateTemp\")
+                    Dim UpdateFolder As String = IO.Path.Combine(UpdateRoot, "PCLUpdate-" & Date.Now.ToString("MMddHHmmss") & "-" & GetUuid()) & "\"
+                    IO.Directory.CreateDirectory(UpdateFolder)
+                    Dim PackageName As String = IO.Path.GetFileName(New Uri(Info.Url).LocalPath)
+                    If PackageName = "" Then PackageName = "PCLUpdate.exe"
+                    PackageName = IO.Path.GetFileNameWithoutExtension(PackageName) & "-" & Date.Now.ToString("MMddHHmmss") & ".exe"
+                    Dim PackagePath As String = UpdateFolder & PackageName
+
+                    '带百分比提示的下载
+                    Dim LastPercent As Integer = -1
+                    Using Wc As New Net.WebClient()
+                        Wc.Headers.Add("User-Agent", "PCL-Beta/" & VersionBaseName)
+                        AddHandler Wc.DownloadProgressChanged,
+                            Sub(sender As Object, ev As Net.DownloadProgressChangedEventArgs)
+                                Dim Pct As Integer = ev.ProgressPercentage
+                                If Pct = LastPercent Then Return
+                                LastPercent = Pct
+                                RunInUi(Sub() Hint($"正在下载更新 {Pct}%", Log:=False))
+                            End Sub
+                        Wc.DownloadFileTaskAsync(New Uri(Info.Url), PackagePath).Wait()
+                    End Using
 
                     '校验哈希，防止下载不完整或被中途替换
                     Dim Actual As String
@@ -209,29 +223,45 @@ Friend Module ModSecret
                         End Using
                     End Using
                     If Info.Sha256 <> "" AndAlso Actual <> Info.Sha256 Then
-                        IO.File.Delete(PackagePath)
+                        Try
+                            IO.Directory.Delete(UpdateFolder, True)
+                        Catch
+                        End Try
                         MyMsgBox("更新包校验失败，可能是下载不完整或文件被替换，请稍后重试。", "更新失败", IsWarn:=True)
                         Return
                     End If
 
+                    RunInUi(Sub() Hint("更新下载完成，正在重启并替换为新版本……", Log:=False))
                     Dim ExePath As String = Process.GetCurrentProcess().MainModule.FileName
                     Dim ExeFolder As String = IO.Path.GetDirectoryName(ExePath)
                     Dim ExeName As String = IO.Path.GetFileName(ExePath)
+                    Dim Pid As Integer = Process.GetCurrentProcess().Id
                     Dim BatPath As String = UpdateFolder & "Update.bat"
                     Dim Bat As New Text.StringBuilder()
                     Bat.AppendLine("@echo off")
                     Bat.AppendLine("chcp 936 >nul")
-                    Bat.AppendLine("timeout /t 2 /nobreak >nul")
+                    '等旧进程真正退出，再替换文件
+                    Bat.AppendLine(":waitold")
+                    Bat.AppendLine($"tasklist /fi ""PID eq {Pid}"" 2>nul | find ""{Pid}"" >nul")
+                    Bat.AppendLine("if not errorlevel 1 (")
+                    Bat.AppendLine("  timeout /t 1 /nobreak >nul")
+                    Bat.AppendLine("  goto waitold")
+                    Bat.AppendLine(")")
+                    '替换（复制失败就重试，防止残留占用）
                     Bat.AppendLine(":retrycopy")
                     Bat.AppendLine($"copy /y ""{PackagePath}"" ""{ExePath}"" >nul 2>nul")
                     Bat.AppendLine("if errorlevel 1 (")
                     Bat.AppendLine("  timeout /t 1 /nobreak >nul")
                     Bat.AppendLine("  goto retrycopy")
                     Bat.AppendLine(")")
+                    '启动新版客户端
                     Bat.AppendLine($"start """" ""{IO.Path.Combine(ExeFolder, ExeName)}""")
-                    Bat.AppendLine("del ""%~f0""")
+                    '自己清理临时目录
+                    Bat.AppendLine("timeout /t 3 /nobreak >nul")
+                    Bat.AppendLine($"rd /s /q ""{UpdateFolder.TrimEnd("\"c)}"" 2>nul")
+                    Bat.AppendLine("del ""%~f0"" 2>nul")
+                    Bat.AppendLine($"rd /s /q ""{UpdateRoot.TrimEnd("\"c)}"" 2>nul")
                     IO.File.WriteAllText(BatPath, Bat.ToString(), Text.Encoding.Default)
-                    Hint("更新已下载完成，启动器即将重启并应用更新")
                     Process.Start(New ProcessStartInfo("cmd.exe", "/c """ & BatPath & """") With {
                         .UseShellExecute = False, .CreateNoWindow = True, .WindowStyle = ProcessWindowStyle.Hidden})
                     RunInUi(Sub() FrmMain.Close())
