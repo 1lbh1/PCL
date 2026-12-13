@@ -16,8 +16,6 @@ Public Class PageOtherStore
 
     ''' <summary>预设标签，点一下就能选，不用手打。</summary>
     Private Shared ReadOnly PresetTags As String() = {"优化", "辅助", "科技", "冒险", "装饰", "生存", "建筑", "工具", "整合", "材质", "光影", "趣味"}
-    ''' <summary>预设的 MC 版本，点一下就选上。</summary>
-    Private Shared ReadOnly PresetVersions As String() = {"1.20.1", "1.21.1", "1.21.4", "1.21.8", "26.1", "26.3"}
     ''' <summary>本机记录的开发者身份，第一次上传时自动生成，用来区分资源是谁传的。</summary>
     Private Shared AuthorId As String = ""
 
@@ -25,11 +23,10 @@ Public Class PageOtherStore
         PanBack.ScrollToHome()
         If IsLoaded Then Return
         IsLoaded = True
-        ComboLoader.ItemsSource = New String() {"Fabric", "Forge", "NeoForge", "Quilt", "原版（无加载器）"}
-        ComboLoader.SelectedIndex = 0
         BuildChips(PanTags, PresetTags)
-        BuildChips(PanMcVer, PresetVersions)
         LoadAuthor()
+        UpdateLoaderOptions()
+        LoadVersionList()
         CheckConnection()
     End Sub
 
@@ -44,6 +41,85 @@ Public Class PageOtherStore
                 .Margin = New Thickness(0, 2, 16, 2)
             })
         Next
+    End Sub
+
+    ''' <summary>
+    ''' 拉取官方游戏版本列表，做成单选的版本标签。
+    ''' </summary>
+    Private Sub LoadVersionList()
+        RunInNewThread(
+            Sub()
+                Dim Versions As New List(Of String)
+                For Each Url As String In {"https://launchermeta.mojang.com/mc/game/version_manifest_v2.json",
+                                           "https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json"}
+                    Try
+                        Using Client As New System.Net.WebClient()
+                            Client.Headers.Add("User-Agent", "PCL-Rev")
+                            Client.Encoding = Text.Encoding.UTF8
+                            Dim O As JObject = JObject.Parse(Client.DownloadString(Url))
+                            For Each Token As JToken In O("versions")
+                                If String.Equals(Token("type")?.ToString, "release", StringComparison.OrdinalIgnoreCase) Then
+                                    Dim V As String = Token("id")?.ToString
+                                    If Not String.IsNullOrWhiteSpace(V) AndAlso Not Versions.Contains(V) Then Versions.Add(V)
+                                End If
+                                If Versions.Count >= 14 Then Exit For
+                            Next
+                        End Using
+                        If Versions.Count > 0 Then Exit For
+                    Catch ex As Exception
+                        Logger.Warn(ex, $"获取游戏版本列表失败：{Url}")
+                    End Try
+                Next
+                RunInUi(
+                    Sub()
+                        BuildVersionChips(Versions)
+                        If Versions.Count = 0 Then
+                            LabVerHint.Text = "没能获取到版本列表，直接在下面的输入框里填版本号"
+                        Else
+                            LabVerHint.Text = $"已读取到 {Versions.Count} 个正式版，点一个选中；更老的版本在下面的输入框里填"
+                        End If
+                    End Sub)
+            End Sub, "StoreVersionList")
+    End Sub
+
+    ''' <summary>
+    ''' 版本只能选一个。
+    ''' </summary>
+    Private Sub BuildVersionChips(Versions As List(Of String))
+        PanMcVer.Children.Clear()
+        For Each Version As String In Versions
+            Dim Chip As New MyRadioBox With {
+                .Text = Version,
+                .Margin = New Thickness(0, 2, 16, 2)
+            }
+            AddHandler Chip.Check,
+                Sub(sender As Object, e As RouteEventArgs)
+                    For Each Child As Object In PanMcVer.Children
+                        Dim Other As MyRadioBox = TryCast(Child, MyRadioBox)
+                        If Other IsNot Nothing AndAlso Other IsNot sender Then Other.Checked = False
+                    Next
+                End Sub
+            PanMcVer.Children.Add(Chip)
+        Next
+    End Sub
+
+    ''' <summary>
+    ''' 按分类调整加载器可选项：模组与整合包必须选加载器，其余没有加载器这回事。
+    ''' </summary>
+    Private Sub UpdateLoaderOptions()
+        Dim Options As String()
+        If RadioMod.Checked OrElse RadioPack.Checked Then
+            Options = {"Fabric", "Forge", "NeoForge", "Quilt"}
+        Else
+            Options = {"不需要加载器"}
+        End If
+        ComboLoader.ItemsSource = Options
+        ComboLoader.SelectedIndex = 0
+    End Sub
+
+    Private Sub RadioCategory_Check(sender As Object, e As RouteEventArgs) Handles RadioMod.Check, RadioPack.Check, RadioData.Check, RadioResource.Check, RadioShader.Check
+        If Not IsLoaded Then Return
+        UpdateLoaderOptions()
     End Sub
 
     ''' <summary>
@@ -554,16 +630,26 @@ Public Class PageOtherStore
             Return
         End If
 
-        'MC 版本与加载器都是必填，不然没法判断该装到哪个版本上
-        Dim McVer As String = CollectChips(PanMcVer, TextMcVer.Text)
+        'MC 版本单选，列表里没有就手填
+        Dim McVer As String = ""
+        For Each Child As Object In PanMcVer.Children
+            Dim Chip As MyRadioBox = TryCast(Child, MyRadioBox)
+            If Chip IsNot Nothing AndAlso Chip.Checked Then
+                McVer = Chip.Text.Trim()
+                Exit For
+            End If
+        Next
+        If McVer = "" Then McVer = TextMcVer.Text.Trim()
         If McVer = "" Then
-            Hint("至少点选一个支持的 MC 版本", HintType.Red)
+            Hint("选一个支持的 MC 版本，或直接在输入框里填", HintType.Red)
+            TextMcVer.Focus()
             Return
         End If
         Dim Loader As String = ""
         If ComboLoader.SelectedItem IsNot Nothing Then Loader = ComboLoader.SelectedItem.ToString.Trim
-        If Loader = "" Then
-            Hint("请选择这个作品的加载器", HintType.Red)
+        If Loader.StartsWithF("不需要") Then Loader = "无"
+        If (SelectedFolder() = "mods" OrElse SelectedFolder() = "modpacks") AndAlso (Loader = "" OrElse Loader = "无") Then
+            Hint("模组和整合包要选一个加载器", HintType.Red)
             Return
         End If
         '依赖（可选）：前置模组名或文件名

@@ -149,8 +149,9 @@ Friend Module ModSecret
     Friend Const UpdateRepo As String = "1lbh1/PCL-Cloud"
 
     ''' <summary>
-    ''' 更新流程（检查 / 下载 / 替换）是否正在进行中。
-    ''' 进行中时再点「检查更新」只会提示正在更新，不会重复开一个新的流程。
+    ''' 是否已经开始下载更新包（含下载与替换阶段）。
+    ''' 只有进入这一阶段才会拦住新的检查更新，避免同时下载两份更新包。
+    ''' 单纯「检查」阶段不设全局锁：各个入口可以各自检查、也可以连着点。
     ''' </summary>
     Friend UpdatingNow As Boolean = False
 
@@ -172,14 +173,15 @@ Friend Module ModSecret
     End Sub
 
     Friend Sub UpdateCheckByButton(Optional Sender As Object = Nothing)
+        '只有「正在下载更新包」才拦截；单纯检查更新允许各入口各自执行、连续点击
         If UpdatingNow Then
-            Hint("正在更新中，请稍候……", HintType.Red)
+            Hint("正在下载更新包，请稍候……", HintType.Red)
             Return
         End If
-        UpdatingNow = True
         Dim BusyElement As Windows.FrameworkElement = TryCast(Sender, Windows.FrameworkElement)
         SetUpdateBusy(BusyElement, True)
         Hint("正在检查更新……")
+        Dim LockedByMe As Boolean = False
         RunInNewThread(
             Sub()
                 Try
@@ -207,6 +209,20 @@ Friend Module ModSecret
                     If Info.Notes <> "" Then Tip &= vbCrLf & vbCrLf & Info.Notes
                     Tip &= vbCrLf & vbCrLf & "是否立即更新？更新完成后启动器会自动重启。"
                     If MyMsgBox(Tip, "发现新版本", "立即更新", "以后再说") <> 1 Then Return
+
+                    '从这里开始才算真正下载更新包，此时才上全局锁，防止多个入口同时下载
+                    Dim StartDownload As Boolean = False
+                    RunInUi(
+                        Sub()
+                            If UpdatingNow Then Return
+                            UpdatingNow = True
+                            StartDownload = True
+                        End Sub)
+                    If Not StartDownload Then
+                        MyMsgBox("另一个入口已经在下载更新包了，请稍候。", "检查更新")
+                        Return
+                    End If
+                    LockedByMe = True
 
                     Hint("正在下载更新……")
                     '更新包放在独立文件夹里，更新流程走完自己删干净；优先用空间大的盘
@@ -300,7 +316,7 @@ Friend Module ModSecret
                     Logger.Error(ex, "检查更新失败")
                     MyMsgBox("检查更新失败：" & ex.Message, "检查更新", IsWarn:=True)
                 Finally
-                    RunInUi(Sub() UpdatingNow = False)
+                    If LockedByMe Then RunInUi(Sub() UpdatingNow = False)
                     SetUpdateBusy(BusyElement, False)
                 End Try
             End Sub, "UpdateCheck")
