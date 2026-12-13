@@ -300,7 +300,7 @@ Public Class FormMain
         RunInNewThread(
         Sub()
             If MyMsgBox(Content, "PCL 已更新至" & VersionDisplay, "确定", "完整更新日志") = 2 Then
-                OpenWebsite("https://meloong.com/afd/a/LTCat?tab=feed")
+                OpenWebsite("https://github.com/1lbh1/PCL-Cloud/releases")
             End If
         End Sub, "UpdateLog Output")
     End Sub

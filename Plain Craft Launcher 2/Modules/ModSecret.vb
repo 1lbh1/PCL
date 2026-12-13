@@ -148,7 +148,37 @@ Friend Module ModSecret
 
     Friend Const UpdateRepo As String = "1lbh1/PCL-Cloud"
 
-    Friend Sub UpdateCheckByButton()
+    ''' <summary>
+    ''' 更新流程（检查 / 下载 / 替换）是否正在进行中。
+    ''' 进行中时再点「检查更新」只会提示正在更新，不会重复开一个新的流程。
+    ''' </summary>
+    Friend UpdatingNow As Boolean = False
+
+    ''' <summary>
+    ''' 更新过程中把触发更新的按钮临时设为不可用：鼠标变禁止符号、按钮变淡，点了只提示正在更新。
+    ''' </summary>
+    Private Sub SetUpdateBusy(Element As Windows.FrameworkElement, Busy As Boolean)
+        If Element Is Nothing Then Return
+        RunInUi(
+            Sub()
+                If Busy Then
+                    Element.Cursor = Windows.Input.Cursors.No
+                    Element.Opacity = 0.55
+                Else
+                    Element.ClearValue(Windows.FrameworkElement.CursorProperty)
+                    Element.Opacity = 1
+                End If
+            End Sub)
+    End Sub
+
+    Friend Sub UpdateCheckByButton(Optional Sender As Object = Nothing)
+        If UpdatingNow Then
+            Hint("正在更新中，请稍候……", HintType.Red)
+            Return
+        End If
+        UpdatingNow = True
+        Dim BusyElement As Windows.FrameworkElement = TryCast(Sender, Windows.FrameworkElement)
+        SetUpdateBusy(BusyElement, True)
         Hint("正在检查更新……")
         RunInNewThread(
             Sub()
@@ -201,19 +231,20 @@ Friend Module ModSecret
                     PackageName = IO.Path.GetFileNameWithoutExtension(PackageName) & "-" & Date.Now.ToString("MMddHHmmss") & ".exe"
                     Dim PackagePath As String = UpdateFolder & PackageName
 
-                    '带百分比提示的下载
-                    Dim LastPercent As Integer = -1
-                    Using Wc As New Net.WebClient()
-                        Wc.Headers.Add("User-Agent", "PCL-Beta/" & VersionBaseName)
-                        AddHandler Wc.DownloadProgressChanged,
-                            Sub(sender As Object, ev As Net.DownloadProgressChangedEventArgs)
-                                Dim Pct As Integer = ev.ProgressPercentage
-                                If Pct = LastPercent Then Return
-                                LastPercent = Pct
-                                RunInUi(Sub() Hint($"正在下载更新 {Pct}%", Log:=False))
-                            End Sub
-                        Wc.DownloadFileTaskAsync(New Uri(Info.Url), PackagePath).Wait()
-                    End Using
+                    '下载更新包：走启动器自己的多线程下载引擎，进度显示在右下角的任务管理里
+                    Hint("正在下载更新，进度可以在右下角的任务管理中查看")
+                    Dim UpdateFiles As New List(Of NetFile) From {New NetFile(Info.Url, PackagePath, New FileChecker)}
+                    Dim UpdateDownloader As New LoaderDownload("下载 PCL 更新包", UpdateFiles)
+                    Dim UpdateLoader As New LoaderCombo(Of String)("PCL 更新", New List(Of LoaderBase) From {UpdateDownloader}) With {
+                        .OnStateChanged = AddressOf LoaderStateChangedHintOnly}
+                    UpdateLoader.Start()
+                    LoaderTaskbarAdd(UpdateLoader)
+                    RunInUi(
+                        Sub()
+                            FrmMain.BtnExtraDownload.ShowRefresh()
+                            FrmMain.BtnExtraDownload.Ribble()
+                        End Sub)
+                    UpdateLoader.WaitForExit()
 
                     '校验哈希，防止下载不完整或被中途替换
                     Dim Actual As String
@@ -268,6 +299,9 @@ Friend Module ModSecret
                 Catch ex As Exception
                     Logger.Error(ex, "检查更新失败")
                     MyMsgBox("检查更新失败：" & ex.Message, "检查更新", IsWarn:=True)
+                Finally
+                    RunInUi(Sub() UpdatingNow = False)
+                    SetUpdateBusy(BusyElement, False)
                 End Try
             End Sub, "UpdateCheck")
     End Sub

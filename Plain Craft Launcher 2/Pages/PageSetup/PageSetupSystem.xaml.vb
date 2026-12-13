@@ -101,7 +101,7 @@
         End If
     End Sub
     Private Sub BtnSystemUpdate_Click(sender As Object, e As EventArgs) Handles BtnSystemUpdate.Click
-        UpdateCheckByButton()
+        UpdateCheckByButton(sender)
     End Sub
 
     'GitHub 镜像测速
