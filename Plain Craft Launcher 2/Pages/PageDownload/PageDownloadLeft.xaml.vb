@@ -195,6 +195,7 @@
         Else
             Tip &= vbCrLf & "模组：服务端没公开清单，无法确认有没有（Fabric 与插件服都不会公开）"
         End If
+        Tip &= vbCrLf & vbCrLf & "说明：模组清单只有直连的 Forge / NeoForge 服务端才会公开；原版、Fabric、插件服，以及联机助手这类中转，都只能看到版本，看不到模组。"
         Tip &= vbCrLf & vbCrLf & "是否自动下载并安装与它一致的版本？"
         If MyMsgBox(Tip, "解析完成", "下载并安装", "取消") <> 1 Then Return
         RunInNewThread(Sub() ServerInstallRun(Info), "ServerDirectInstall")
