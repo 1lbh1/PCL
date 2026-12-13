@@ -149,6 +149,13 @@
 #Region "服务器直连"
 
     ''' <summary>
+    ''' 列表项点击的包装（MyListItem 的 Click 是 MouseButtonEventArgs）。
+    ''' </summary>
+    Private Sub ServerDirect_ItemClick(sender As Object, e As Input.MouseButtonEventArgs)
+        ServerDirect_Click(sender, Nothing)
+    End Sub
+
+    ''' <summary>
     ''' 点服务器图标：输入地址，先连一下确认在线，再问要不要装一样的版本。
     ''' </summary>
     Private Sub ServerDirect_Click(sender As Object, e As EventArgs)
