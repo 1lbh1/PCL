@@ -20,21 +20,147 @@ Public Module ModServerLink
     ''' <summary>
     ''' 解析 host:port。
     ''' </summary>
+    ''' <summary>
+    ''' 查 _minecraft._tcp 的 SRV 记录，返回 {目标主机, 端口}；查不到返回 Nothing。
+    ''' </summary>
+    Private Function DnsSrvLookup(QueryName As String) As String()
+        Try
+            Dim Servers As New List(Of Net.IPAddress)
+            For Each Nic As Net.NetworkInformation.NetworkInterface In Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                If Nic.OperationalStatus <> Net.NetworkInformation.OperationalStatus.Up Then Continue For
+                If Nic.NetworkInterfaceType = Net.NetworkInformation.NetworkInterfaceType.Loopback Then Continue For
+                For Each Address As Net.IPAddress In Nic.GetIPProperties().DnsAddresses
+                    If Address.AddressFamily = Net.Sockets.AddressFamily.InterNetwork AndAlso Not Servers.Contains(Address) Then Servers.Add(Address)
+                Next
+            Next
+            If Servers.Count = 0 Then Return Nothing
+            Dim Query As Byte() = BuildDnsQuery(QueryName)
+            For Each Server As Net.IPAddress In Servers
+                Try
+                    Using Udp As New Net.Sockets.UdpClient()
+                        Udp.Client.ReceiveTimeout = 2000
+                        Udp.Connect(Server, 53)
+                        Udp.Send(Query, Query.Length)
+                        Dim Remote As New Net.IPEndPoint(Net.IPAddress.Any, 0)
+                        Dim Resp As Byte() = Udp.Receive(Remote)
+                        Dim Found As String() = ParseSrvAnswer(Resp)
+                        If Found IsNot Nothing Then Return Found
+                    End Using
+                Catch ex As Exception
+                    Logger.Info($"SRV 查询失败（DNS {Server}）：{ex.Message}")
+                End Try
+            Next
+        Catch ex As Exception
+            Logger.Warn(ex, "SRV 查询出错")
+        End Try
+        Return Nothing
+    End Function
+
+    Private Function BuildDnsQuery(QueryName As String) As Byte()
+        Dim Buf As New List(Of Byte)
+        Buf.Add(&H1A) : Buf.Add(&H2B) '随机的事务 ID
+        Buf.Add(&H1) : Buf.Add(&H0) '标准查询，递归
+        Buf.Add(0) : Buf.Add(1) '一个问题
+        For i As Integer = 1 To 6
+            Buf.Add(0) '回答/授权/附加都为 0
+        Next
+        For Each Part As String In QueryName.TrimEnd("."c).Split("."c)
+            Buf.Add(CByte(Part.Length))
+            For Each Ch As Char In Part.ToCharArray()
+                Buf.Add(CByte(AscW(Ch)))
+            Next
+        Next
+        Buf.Add(0) '名字结束
+        Buf.Add(0) : Buf.Add(33) 'QTYPE = SRV
+        Buf.Add(0) : Buf.Add(1) 'QCLASS = IN
+        Return Buf.ToArray()
+    End Function
+
+    Private Function ParseSrvAnswer(Data As Byte()) As String()
+        If Data Is Nothing OrElse Data.Length < 12 Then Return Nothing
+        Dim QuestionCount As Integer = ReadU16(Data, 4)
+        Dim AnswerCount As Integer = ReadU16(Data, 6)
+        Dim Offset As Integer = 12
+        For i As Integer = 1 To QuestionCount
+            DnsReadName(Data, Offset)
+            Offset += 4
+        Next
+        For i As Integer = 1 To AnswerCount
+            DnsReadName(Data, Offset)
+            If Offset + 10 > Data.Length Then Exit For
+            Dim RecordType As Integer = ReadU16(Data, Offset) : Offset += 2
+            Offset += 2 'Class
+            Offset += 4 'TTL
+            Dim DataLength As Integer = ReadU16(Data, Offset) : Offset += 2
+            If Offset + DataLength > Data.Length Then Exit For
+            If RecordType = 33 AndAlso DataLength >= 7 Then
+                Dim TargetPort As Integer = ReadU16(Data, Offset + 4)
+                Dim TargetPos As Integer = Offset + 6
+                Dim Target As String = DnsReadName(Data, TargetPos)
+                If Target <> "" Then Return {Target, TargetPort.ToString()}
+            End If
+            Offset += DataLength
+        Next
+        Return Nothing
+    End Function
+
+    Private Function ReadU16(Data As Byte(), Offset As Integer) As Integer
+        Return (CInt(Data(Offset)) << 8) Or CInt(Data(Offset + 1))
+    End Function
+
+    ''' <summary>
+    ''' 读 DNS 名字，支持压缩指针。
+    ''' </summary>
+    Private Function DnsReadName(Data As Byte(), ByRef Offset As Integer) As String
+        Dim Parts As New List(Of String)
+        Dim Jumped As Boolean = False
+        Dim ReturnOffset As Integer = Offset
+        Dim Guard As Integer = 0
+        While Offset < Data.Length
+            Guard += 1
+            If Guard > 64 Then Exit While
+            Dim Length As Integer = CInt(Data(Offset))
+            If Length = 0 Then
+                Offset += 1
+                Exit While
+            End If
+            If (Length And &HC0) = &HC0 Then
+                If Offset + 1 >= Data.Length Then Exit While
+                Dim Pointer As Integer = ((Length And &H3F) << 8) Or CInt(Data(Offset + 1))
+                If Not Jumped Then ReturnOffset = Offset + 2
+                Offset = Pointer
+                Jumped = True
+                Continue While
+            End If
+            Dim Label As New Text.StringBuilder()
+            For i As Integer = 0 To Length - 1
+                If Offset + 1 + i >= Data.Length Then Exit For
+                Label.Append(ChrW(Data(Offset + 1 + i)))
+            Next
+            Parts.Add(Label.ToString())
+            Offset += Length + 1
+        End While
+        If Jumped Then Offset = ReturnOffset
+        Return String.Join(".", Parts)
+    End Function
+
     Private Function SplitAddress(Address As String) As String()
         Dim Addr As String = Address.Trim().Replace(" ", "")
         If Addr.ToLower().StartsWith("mc://") Then Addr = Addr.Substring(5)
         Dim Host As String = Addr
         Dim Port As Integer = 25565
+        Dim Explicit As Boolean = False
         If Addr.Contains(":") Then
             Dim Idx As Integer = Addr.LastIndexOf(":"c)
             Dim PortText As String = Addr.Substring(Idx + 1)
             If Integer.TryParse(PortText, Port) AndAlso Port > 0 AndAlso Port < 65536 Then
                 Host = Addr.Substring(0, Idx)
+                Explicit = True
             Else
                 Port = 25565
             End If
         End If
-        Return {Host, Port.ToString()}
+        Return {Host, Port.ToString(), If(Explicit, "1", "")}
     End Function
 
     ''' <summary>
@@ -44,15 +170,32 @@ Public Module ModServerLink
         Dim Parts As String() = SplitAddress(Address)
         Dim Host As String = Parts(0)
         Dim Port As Integer = CInt(Parts(1))
+        Dim ExplicitPort As Boolean = Parts(2) = "1"
         If Host = "" Then Throw New Exception("服务器地址是空的")
 
-        Dim Result As New ServerLinkInfo With {.Address = Host & If(Port = 25565, "", ":" & Port)}
-        Using Client As New Net.Sockets.TcpClient()
-            Dim Ar As IAsyncResult = Client.BeginConnect(Host, Port, Nothing, Nothing)
-            If Not Ar.AsyncWaitHandle.WaitOne(7000) Then
-                Throw New Exception($"连不上 {Host}:{Port}：服务器可能没有开机，或者域名已经改名")
+        '很多服务器只挂 SRV 记录（不带端口的那种域名），系统解析不了 A 记录，所以要自己查 SRV
+        Dim TargetHost As String = Host
+        Dim TargetPort As Integer = Port
+        If Not ExplicitPort Then
+            Dim Srv As String() = DnsSrvLookup("_minecraft._tcp." & Host)
+            If Srv IsNot Nothing AndAlso Srv(0) <> "" Then
+                TargetHost = Srv(0)
+                TargetPort = CInt(Srv(1))
+                Logger.Info($"域名 {Host} 的 SRV 指向 {TargetHost}:{TargetPort}")
             End If
-            Client.EndConnect(Ar)
+        End If
+
+        Dim Result As New ServerLinkInfo With {.Address = Address.Trim()}
+        Using Client As New Net.Sockets.TcpClient()
+            Dim Ar As IAsyncResult = Client.BeginConnect(TargetHost, TargetPort, Nothing, Nothing)
+            If Not Ar.AsyncWaitHandle.WaitOne(7000) Then
+                Throw New Exception($"连不上 {Host}：服务器可能没有开机，或者域名已经改名")
+            End If
+            Try
+                Client.EndConnect(Ar)
+            Catch ex As Exception
+                Throw New Exception($"连不上 {Host}：域名解析不到地址或端口没开（{TargetHost}:{TargetPort}），服务器可能处于休眠状态或已经改名", ex)
+            End Try
             Client.ReceiveTimeout = 8000
             Client.SendTimeout = 8000
             Dim Stream As Net.Sockets.NetworkStream = Client.GetStream()
@@ -62,8 +205,8 @@ Public Module ModServerLink
             Body.AddRange(VarIntBytes(0))
             Body.AddRange(VarIntBytes(767))
             Body.AddRange(NetStringBytes(Host))
-            Body.Add(CByte((Port >> 8) And &HFF))
-            Body.Add(CByte(Port And &HFF))
+            Body.Add(CByte((TargetPort >> 8) And &HFF))
+            Body.Add(CByte(TargetPort And &HFF))
             Body.AddRange(VarIntBytes(1))
             WritePacket(Stream, Body)
             '状态请求
