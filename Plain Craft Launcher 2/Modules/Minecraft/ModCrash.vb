@@ -384,6 +384,7 @@ Extracted:
         Forge安装不完整
         Mod需要Java11
         Mod缺少前置或MC版本错误
+        Java虚拟机自身崩溃
     End Enum
     ''' <summary>
     ''' 根据 AnalyzeLogs 与可能的版本信息分析崩溃原因。
@@ -558,6 +559,12 @@ Done:
                 If LogHs.Contains("# C  [atio") Then AppendReason(CrashReason.AMD驱动不兼容导致EXCEPTION_ACCESS_VIOLATION)
                 If LogHs.Contains("# C  [nvoglv") Then AppendReason(CrashReason.Nvidia驱动不兼容导致EXCEPTION_ACCESS_VIOLATION)
             End If
+            'Java 虚拟机自身崩溃（崩在 jvm.dll / libjvm 的 VM 代码里，不是游戏与 Mod 的问题）
+            If LogHs.Contains("A fatal error has been detected by the Java Runtime Environment") AndAlso
+               LogHs.Contains("Problematic frame:") AndAlso
+               (LogHs.Contains("[jvm.dll") OrElse LogHs.Contains("[libjvm") OrElse LogHs.Contains("[jvmti")) Then
+                AppendReason(CrashReason.Java虚拟机自身崩溃, If(LogHs.RegexSeek("(?<=Problematic frame:[\r\n]+)[^\r\n]+"), "").Trim)
+            End If
         End If
 
         '崩溃报告分析
@@ -659,6 +666,11 @@ Done:
             'Mixin 失败可以导致大量 Mod 实例创建失败，因此需要放到低优先级中
             If LogMc.Contains("Failed to create mod instance.") Then AppendReason(CrashReason.Mod初始化失败, TryAnalyzeModName(If(LogMc.RegexSeek("(?<=Failed to create mod instance. ModID: )[^,]+"), If(LogMc.RegexSeek("(?<=Failed to create mod instance. ModId )[^\n]+(?= for )"), "")).TrimEnd(vbCrLf)))
             '注意：Fabric 的 Warnings were found! 不一定是崩溃原因，它可能是单纯的警报
+        End If
+
+        '虚拟机日志兜底：JVM 只要写了 fatal error 报告，至少给出一条结论，避免“未能分析”
+        If LogHs IsNot Nothing AndAlso LogHs.Contains("A fatal error has been detected by the Java Runtime Environment") Then
+            AppendReason(CrashReason.Java虚拟机自身崩溃, If(LogHs.RegexSeek("(?<=Problematic frame:[\r\n]+)[^\r\n]+"), "").Trim)
         End If
 
         '崩溃报告分析
@@ -1100,6 +1112,11 @@ NextStack:
                     Else
                         Results.Add("Forge 可能已经提供了错误信息，请根据错误报告中的日志信息进行对应处理，如果看不懂英文可以使用翻译软件。\h")
                     End If
+                Case CrashReason.Java虚拟机自身崩溃
+                    Dim HsFrame As String = If(Additional.FirstOrDefault, "")
+                    Results.Add("这不是 Minecraft 或 Mod 的问题，而是 Java 虚拟机（JVM）自己在程序内部崩溃了，游戏进程会被直接带走，所以常常连崩溃窗口都看不到。" &
+                                If(HsFrame = "", "", $"\n\n崩溃位置：{HsFrame}") &
+                                "\n\n可以按下面的顺序排查：\n - 在设置中换用另一份 Java（同版本的其他 JDK 25 构建也可以试）\n - 把 [设置 → 启动 → 高级 GC] 改为「不指定」，避免加上实验性的 JVM 参数\n - 更新显卡驱动，并在驱动控制面板里把 java.exe 指定为使用独立显卡\n - 适当减小分配给游戏的内存，尤其是截图、开光影这类会瞬间吃内存的操作\e\h")
                 Case CrashReason.没有可用的分析文件
                     Results.Add("你的游戏出现了一些问题，但 PCL 未能找到相关记录文件，因此无法进行分析。\h")
                 Case Else
