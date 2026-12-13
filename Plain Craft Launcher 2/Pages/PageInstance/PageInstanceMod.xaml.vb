@@ -1,4 +1,4 @@
-Public Class PageInstanceMod
+﻿Public Class PageInstanceMod
     Implements IRefreshable
 
 #Region "初始化"
@@ -326,6 +326,72 @@ Install:
             Catch ex As Exception
                 Logger.Error(ex, "复制 Mod 文件失败", LogBehavior.Alert)
             End Try
+        End If
+        Return True
+    End Function
+
+    ''' <summary>
+    ''' 把拖进来的文件夹（例如别人的 mods 文件夹）里的所有 Mod 复制到当前版本的 mods 目录。
+    ''' </summary>
+    Public Shared Function InstallModsFromFolder(FolderList As IEnumerable(Of String)) As Boolean
+        '收集文件
+        Dim Files As New List(Of String)
+        For Each Folder As String In FolderList
+            Try
+                If Not DirectoryUtils.Exists(Folder) Then Continue For
+                For Each File As String In DirectoryUtils.EnumerateFiles(Folder, includeSubDirectories:=False)
+                    If {"jar", "litemod", "disabled", "old", "zip"}.Contains(PathUtils.GetExtension(File)) Then Files.Add(File)
+                Next
+            Catch ex As Exception
+                Logger.Warn(ex, $"读取拖入的文件夹失败：{Folder}")
+            End Try
+        Next
+        If Not Files.Any() Then
+            Hint("这个文件夹里没有找到 Mod 文件（.jar）", HintType.Red)
+            Return True
+        End If
+        '获取目标版本
+        Dim Instance As McInstance = McInstanceSelected
+        If FrmMain.PageCurrent = FormMain.PageType.InstanceSetup Then Instance = PageInstanceLeft.Instance
+        If Instance Is Nothing Then
+            Hint("请先在启动页选择一个 Minecraft 版本，再拖入 mods 文件夹", HintType.Red)
+            Return True
+        End If
+        '复制
+        Dim Done As Integer = 0, Overwrite As Integer = 0, Failed As Integer = 0
+        Try
+            DirectoryUtils.Create(Instance.PathIndie & "mods\")
+            For Each ModFile As String In Files
+                Try
+                    Dim NewFileName As String
+                    Try
+                        NewFileName = (New LocalResourceFile(ModFile)).EnabledName
+                    Catch
+                        NewFileName = IO.Path.GetFileName(ModFile)
+                    End Try
+                    If Not NewFileName.Contains(".") Then NewFileName += ".jar"
+                    Dim Target As String = Instance.PathIndie & "mods\" & NewFileName
+                    If PathUtils.IsSame(ModFile, Target) Then Continue For
+                    If FileUtils.Exists(Target) Then Overwrite += 1
+                    FileUtils.Delete(Target, True)
+                    FileUtils.Copy(ModFile, Target)
+                    Done += 1
+                Catch ex As Exception
+                    Failed += 1
+                    Logger.Warn(ex, $"复制 Mod 失败：{ModFile}")
+                End Try
+            Next
+        Catch ex As Exception
+            Logger.Error(ex, "复制 Mod 到 mods 文件夹失败", LogBehavior.Alert)
+        End Try
+        '提示
+        Dim Tip As String = $"已把 {Done} 个 Mod 复制到 {Instance.Name} 的 mods 文件夹"
+        If Overwrite > 0 Then Tip &= $"，覆盖了 {Overwrite} 个同名文件"
+        If Failed > 0 Then Tip &= $"，{Failed} 个失败"
+        Hint(Tip, If(Failed > 0, HintType.Red, HintType.Green))
+        '刷新列表
+        If FrmMain.PageCurrent = FormMain.PageType.InstanceSetup AndAlso FrmMain.PageCurrentSub = FormMain.PageSubType.InstanceMod Then
+            LoaderFolderRun(LocalResourceLoader, Instance.PathIndie & "mods\", LoaderFolderRunType.ForceRun)
         End If
         Return True
     End Function

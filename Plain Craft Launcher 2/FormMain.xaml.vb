@@ -1062,11 +1062,18 @@ Public Class FormMain
         Sub()
             Dim FilePath As String = FilePathList.First
             Logger.Warn($"接受文件拖拽：{FilePath}{If(FilePathList.Any, $" 等 {FilePathList.Count} 个文件", "")}")
-            '基础检查
-            If DirectoryUtils.Exists(FilePathList.First) AndAlso Not FileUtils.Exists(FilePathList.First) Then
-                Hint("请拖入一个文件，而非文件夹！", HintType.Red)
+            '拖入文件夹：把里面的 Mod 全部复制到当前版本的 mods
+            Dim FolderList As New List(Of String)
+            For Each Item As String In FilePathList
+                If DirectoryUtils.Exists(Item) AndAlso Not FileUtils.Exists(Item) Then FolderList.Add(Item)
+            Next
+            If FolderList.Any Then
+                Logger.Info($"接受文件夹拖拽：{FolderList.First} 等 {FolderList.Count} 个文件夹")
+                PageInstanceMod.InstallModsFromFolder(FolderList)
                 Return
-            ElseIf Not FileUtils.Exists(FilePathList.First) Then
+            End If
+            '基础检查
+            If Not FileUtils.Exists(FilePathList.First) Then
                 Hint("拖入的文件不存在：" & FilePathList.First, HintType.Red)
                 Return
             End If
