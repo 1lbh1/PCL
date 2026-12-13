@@ -183,13 +183,17 @@
     Private Sub AskServerInstall(Info As ServerLinkInfo)
         Dim Tip As String = $"服务器在线：{Info.Address}{vbCrLf}"
         Tip &= $"版本：{Info.VersionName}{vbCrLf}"
-        Tip &= $"加载器：{Info.Loader}{If(Info.LoaderVersion = "", "", " " & Info.LoaderVersion)}{vbCrLf}"
+        If Info.Loader = "原版" Then
+            Tip &= "加载器：未识别（服务端没公开，可能是原版、Fabric 服或插件服）" & vbCrLf
+        Else
+            Tip &= $"加载器：{Info.Loader}{If(Info.LoaderVersion = "", "", " " & Info.LoaderVersion)}{vbCrLf}"
+        End If
         Tip &= $"玩家：{Info.Online}/{Info.MaxPlayers}"
         If Info.Motd <> "" Then Tip &= vbCrLf & $"MOTD：{Info.Motd}"
         If Info.Mods.Count > 0 Then
-            Tip &= vbCrLf & $"服务端装了 {Info.Mods.Count} 个模组"
+            Tip &= vbCrLf & $"服务端公开了 {Info.Mods.Count} 个模组"
         Else
-            Tip &= vbCrLf & "没有读到模组信息，按原版处理"
+            Tip &= vbCrLf & "模组：服务端没公开清单，无法确认有没有（Fabric 与插件服都不会公开）"
         End If
         Tip &= vbCrLf & vbCrLf & "是否自动下载并安装与它一致的版本？"
         If MyMsgBox(Tip, "解析完成", "下载并安装", "取消") <> 1 Then Return
@@ -283,7 +287,8 @@
                     Catch ex As Exception
                         Logger.Warn(ex, "刷新版本列表失败")
                     End Try
-                    Hint($"版本 {NewName} 已装好，{Info.Address} 已写进多人游戏列表", HintType.Green)
+                    Hint($"版本 {NewName} 已装好，{Info.Address} 已写进多人游戏列表" &
+                         If(Info.Loader = "原版", vbCrLf & "如果进服后提示客户端不兼容，说明服务端其实带加载器，手动补装 Fabric 再进", ""), HintType.Green)
                 End Sub)
         Catch ex As Exception
             Logger.Warn(ex, "服务器直连安装失败")
