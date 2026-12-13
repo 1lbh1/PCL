@@ -251,33 +251,39 @@
                 .MinecraftJson = Entry("url").ToString()
             }
             Dim Started As Boolean = False
-            RunInUi(
+            '必须等 UI 线程真正跑完 McInstallStart，才能拿到返回值
+            RunInUiWait(
                 Sub()
                     Hint($"正在安装 {NewName}……")
                     Started = McInstallStart(Request)
                 End Sub)
-            If Not Started Then Throw New Exception("无法启动版本安装，可能已经有同名版本在装了")
+            If Not Started Then Throw New Exception("无法启动版本安装，请看任务列表里的报错")
 
-            '等版本 json 落地
+            '等版本 json 与 jar 都落地
             For Wait As Integer = 0 To 600
                 Threading.Thread.Sleep(3000)
-                If IO.File.Exists(Folder & NewName & ".json") Then Exit For
+                If IO.File.Exists(Folder & NewName & ".json") AndAlso IO.File.Exists(Folder & NewName & ".jar") Then Exit For
             Next
             If Not IO.File.Exists(Folder & NewName & ".json") Then Throw New Exception("等待安装超时，请到下载页看看进度")
 
             RunInUi(
                 Sub()
-                    Dim Tip As String = $"版本 {NewName} 已装好。{vbCrLf}{vbCrLf}要不要把 {Info.Address} 写进多人游戏列表？"
-                    If MyMsgBox(Tip, "安装完成", "写入列表", "不用") = 1 Then
-                        Try
-                            ServerListAdd(Info.Address, Info.Address, Folder)
-                            ServerListAdd(Info.Address, Info.Address, McFolderSelected)
-                            Hint("已写入多人游戏列表", HintType.Green)
-                        Catch ex As Exception
-                            Logger.Warn(ex, "写入多人游戏列表失败")
-                            Hint("写入多人游戏列表失败：" & ex.Message, HintType.Red)
-                        End Try
-                    End If
+                    '装完直接把服务器写进多人游戏列表
+                    Try
+                        ServerListAdd(Info.Address, Info.Address, Folder)
+                        ServerListAdd(Info.Address, Info.Address, McFolderSelected)
+                    Catch ex As Exception
+                        Logger.Warn(ex, "写入多人游戏列表失败")
+                        Hint("写入多人游戏列表失败：" & ex.Message, HintType.Red)
+                    End Try
+                    '刷新版本列表并尽量选中新版本
+                    Try
+                        LoaderFolderRun(McInstanceListLoader, McFolderSelected, LoaderFolderRunType.ForceRun, MaxDepth:=1, ExtraPath:="versions\")
+                        McInstanceSelected = New McInstance(Folder).Load()
+                    Catch ex As Exception
+                        Logger.Warn(ex, "刷新版本列表失败")
+                    End Try
+                    Hint($"版本 {NewName} 已装好，{Info.Address} 已写进多人游戏列表", HintType.Green)
                 End Sub)
         Catch ex As Exception
             Logger.Warn(ex, "服务器直连安装失败")
