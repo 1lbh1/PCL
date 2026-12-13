@@ -1,0 +1,364 @@
+﻿''' <summary>
+''' 服务器直连：解析服务器状态、按服务器版本自动装版本、写入多人游戏列表。
+''' </summary>
+Public Module ModServerLink
+
+    ''' <summary>
+    ''' 解析结果。
+    ''' </summary>
+    Public Class ServerLinkInfo
+        Public Address As String = ""
+        Public VersionName As String = ""
+        Public Motd As String = ""
+        Public Online As Integer = 0
+        Public MaxPlayers As Integer = 0
+        Public Loader As String = "原版"
+        Public LoaderVersion As String = ""
+        Public Mods As New List(Of String)
+    End Class
+
+    ''' <summary>
+    ''' 解析 host:port。
+    ''' </summary>
+    Private Function SplitAddress(Address As String) As String()
+        Dim Addr As String = Address.Trim().Replace(" ", "")
+        If Addr.ToLower().StartsWith("mc://") Then Addr = Addr.Substring(5)
+        Dim Host As String = Addr
+        Dim Port As Integer = 25565
+        If Addr.Contains(":") Then
+            Dim Idx As Integer = Addr.LastIndexOf(":"c)
+            Dim PortText As String = Addr.Substring(Idx + 1)
+            If Integer.TryParse(PortText, Port) AndAlso Port > 0 AndAlso Port < 65536 Then
+                Host = Addr.Substring(0, Idx)
+            Else
+                Port = 25565
+            End If
+        End If
+        Return {Host, Port.ToString()}
+    End Function
+
+    ''' <summary>
+    ''' 查询服务器状态。连不上、超时、返回格式不对都会抛出异常。
+    ''' </summary>
+    Public Function ServerLinkPing(Address As String) As ServerLinkInfo
+        Dim Parts As String() = SplitAddress(Address)
+        Dim Host As String = Parts(0)
+        Dim Port As Integer = CInt(Parts(1))
+        If Host = "" Then Throw New Exception("服务器地址是空的")
+
+        Dim Result As New ServerLinkInfo With {.Address = Host & If(Port = 25565, "", ":" & Port)}
+        Using Client As New Net.Sockets.TcpClient()
+            Dim Ar As IAsyncResult = Client.BeginConnect(Host, Port, Nothing, Nothing)
+            If Not Ar.AsyncWaitHandle.WaitOne(7000) Then
+                Throw New Exception($"连不上 {Host}:{Port}：服务器可能没有开机，或者域名已经改名")
+            End If
+            Client.EndConnect(Ar)
+            Client.ReceiveTimeout = 8000
+            Client.SendTimeout = 8000
+            Dim Stream As Net.Sockets.NetworkStream = Client.GetStream()
+
+            '握手包：协议版本 767（1.21.1），下一状态为 1（状态查询）
+            Dim Body As New List(Of Byte)
+            Body.AddRange(VarIntBytes(0))
+            Body.AddRange(VarIntBytes(767))
+            Body.AddRange(NetStringBytes(Host))
+            Body.Add(CByte((Port >> 8) And &HFF))
+            Body.Add(CByte(Port And &HFF))
+            Body.AddRange(VarIntBytes(1))
+            WritePacket(Stream, Body)
+            '状态请求
+            WritePacket(Stream, New List(Of Byte) From {CByte(0)})
+
+            ReadVarInt(Stream) '总长度，用不上
+            ReadVarInt(Stream) '包 ID，应为 0
+            Dim JsonText As String = ReadNetString(Stream)
+            If JsonText.Trim() = "" Then Throw New Exception("服务器返回了空内容，不是正常的 Minecraft 服务器")
+
+            Dim O As JObject
+            Try
+                O = JObject.Parse(JsonText)
+            Catch ex As Exception
+                Throw New Exception("服务器返回的不是正常的 Minecraft 状态信息，可能没开机或者地址不对", ex)
+            End Try
+            If O("version") Is Nothing Then Throw New Exception("服务器返回里没有版本信息，可能没开机或者地址不对")
+
+            Result.VersionName = If(O("version")("name"), New JValue("")).ToString
+            If O("players") IsNot Nothing Then
+                Result.Online = Val(If(O("players")("online"), New JValue(0)).ToString)
+                Result.MaxPlayers = Val(If(O("players")("max"), New JValue(0)).ToString)
+            End If
+            Dim Desc As JToken = O("description")
+            If Desc IsNot Nothing Then
+                If Desc.Type = JTokenType.String Then
+                    Result.Motd = Desc.ToString
+                Else
+                    Result.Motd = MotdText(Desc)
+                End If
+            End If
+
+            'Forge / NeoForge 会在状态里带上模组清单，原版和 Fabric 一般没有
+            Dim ModInfo As JToken = O("modinfo")
+            If ModInfo IsNot Nothing Then
+                Dim ModList As JToken = ModInfo("modList")
+                If ModList IsNot Nothing Then
+                    For Each Item As JToken In ModList
+                        Dim ModId As String = If(Item("modid"), New JValue("")).ToString
+                        Dim ModVer As String = If(Item("version"), New JValue("")).ToString
+                        If ModId <> "" Then Result.Mods.Add(ModId & " " & ModVer)
+                        If ModId = "neoforge" Then
+                            Result.Loader = "NeoForge"
+                            Result.LoaderVersion = ModVer
+                        ElseIf ModId = "forge" AndAlso Result.Loader <> "NeoForge" Then
+                            Result.Loader = "Forge"
+                            Result.LoaderVersion = ModVer
+                        End If
+                    Next
+                End If
+                If Result.Loader = "原版" AndAlso If(ModInfo("type"), New JValue("")).ToString = "FML" Then Result.Loader = "Forge"
+            End If
+        End Using
+        Return Result
+    End Function
+
+    Private Function MotdText(Token As JToken) As String
+        Dim Builder As New Text.StringBuilder()
+        Dim Own As JToken = Token("text")
+        If Own IsNot Nothing Then Builder.Append(Own.ToString())
+        Dim Extra As JToken = Token("extra")
+        If Extra IsNot Nothing Then
+            For Each Child As JToken In Extra
+                Builder.Append(MotdText(Child))
+            Next
+        End If
+        Return Builder.ToString()
+    End Function
+
+    ' ———— Minecraft 状态协议的最小实现 ————
+
+    Private Function VarIntBytes(Value As Integer) As Byte()
+        Dim Buf As New List(Of Byte)
+        Dim V As Integer = Value
+        Do
+            Dim B As Byte = CByte(V And &H7F)
+            V = V >> 7
+            If V <> 0 Then B = B Or CByte(&H80)
+            Buf.Add(B)
+        Loop While V <> 0
+        Return Buf.ToArray()
+    End Function
+
+    Private Function NetStringBytes(Text As String) As Byte()
+        Dim Encoded As Byte() = System.Text.Encoding.UTF8.GetBytes(Text)
+        Dim Buf As New List(Of Byte)
+        Buf.AddRange(VarIntBytes(Encoded.Length))
+        Buf.AddRange(Encoded)
+        Return Buf.ToArray()
+    End Function
+
+    Private Sub WritePacket(Stream As IO.Stream, Body As List(Of Byte))
+        Dim All As New List(Of Byte)
+        All.AddRange(VarIntBytes(Body.Count))
+        All.AddRange(Body)
+        Stream.Write(All.ToArray(), 0, All.Count)
+    End Sub
+
+    Private Function ReadVarInt(Stream As IO.Stream) As Integer
+        Dim Result As Integer = 0
+        Dim Shift As Integer = 0
+        Do
+            Dim B As Integer = Stream.ReadByte()
+            If B < 0 Then Throw New Exception("服务器提前断开了连接")
+            Result = Result Or ((B And &H7F) << Shift)
+            Shift += 7
+            If (B And &H80) = 0 Then Exit Do
+            If Shift > 35 Then Throw New Exception("服务器返回的数据格式不对")
+        Loop
+        Return Result
+    End Function
+
+    Private Function ReadNetString(Stream As IO.Stream) As String
+        Dim Length As Integer = ReadVarInt(Stream)
+        Dim Buf(Length - 1) As Byte
+        Dim ReadCount As Integer = 0
+        While ReadCount < Length
+            Dim Got As Integer = Stream.Read(Buf, ReadCount, Length - ReadCount)
+            If Got <= 0 Then Throw New Exception("读取服务器状态时连接中断")
+            ReadCount += Got
+        End While
+        Return System.Text.Encoding.UTF8.GetString(Buf)
+    End Function
+
+    ''' <summary>
+    ''' 把服务器加进多人游戏列表。Folder 传版本文件夹（隔离时）或 MC 根目录。
+    ''' </summary>
+    Public Function ServerListAdd(Name As String, Ip As String, Folder As String) As Boolean
+        If Folder Is Nothing Then Return False
+        If Not IO.Directory.Exists(Folder) Then IO.Directory.CreateDirectory(Folder)
+        Dim Path As String = IO.Path.Combine(Folder, "servers.dat")
+        Dim Items As New List(Of KeyValuePair(Of String, String))
+        If IO.File.Exists(Path) Then
+            Try
+                Items = NbtReadServers(Path)
+            Catch ex As Exception
+                Logger.Warn(ex, "读取 servers.dat 失败，将重建")
+                Items = New List(Of KeyValuePair(Of String, String))
+            End Try
+        End If
+        '同一个地址就更新名字，不重复添加
+        Dim Found As Boolean = False
+        For i As Integer = 0 To Items.Count - 1
+            If Items(i).Key = Ip Then
+                Items(i) = New KeyValuePair(Of String, String)(Ip, Name)
+                Found = True
+            End If
+        Next
+        If Not Found Then Items.Add(New KeyValuePair(Of String, String)(Ip, Name))
+        NbtWriteServers(Path, Items)
+        Return True
+    End Function
+
+    ' ———— 极简 NBT：只关心 servers 里的 ip / name ————
+
+    Private Function NbtReadServers(Path As String) As List(Of KeyValuePair(Of String, String))
+        Dim Items As New List(Of KeyValuePair(Of String, String))
+        Using Fs As IO.Stream = IO.File.OpenRead(Path)
+            Using Gz As New IO.Compression.GZipStream(Fs, IO.Compression.CompressionMode.Decompress)
+                Using Br As New IO.BinaryReader(Gz)
+                    If Br.ReadByte() <> 10 Then Return Items
+                    NbtReadName(Br)
+                    While True
+                        Dim TagType As Byte = Br.ReadByte()
+                        If TagType = 0 Then Exit While
+                        Dim TagName As String = NbtReadName(Br)
+                        If TagType = 9 AndAlso TagName = "servers" Then
+                            Dim ElemType As Byte = Br.ReadByte()
+                            Dim Count As Integer = Br.ReadInt32()
+                            For i As Integer = 1 To Count
+                                If ElemType = 10 Then
+                                    Dim Ip As String = "", SName As String = ""
+                                    While True
+                                        Dim T As Byte = Br.ReadByte()
+                                        If T = 0 Then Exit While
+                                        Dim N As String = NbtReadName(Br)
+                                        If T = 8 Then
+                                            Dim V As String = NbtReadStringValue(Br)
+                                            If N = "ip" Then Ip = V
+                                            If N = "name" Then SName = V
+                                        Else
+                                            NbtSkip(Br, T)
+                                        End If
+                                    End While
+                                    If Ip <> "" Then Items.Add(New KeyValuePair(Of String, String)(Ip, If(SName = "", Ip, SName)))
+                                Else
+                                    NbtSkip(Br, ElemType)
+                                End If
+                            Next
+                        Else
+                            NbtSkip(Br, TagType)
+                        End If
+                    End While
+                End Using
+            End Using
+        End Using
+        Return Items
+    End Function
+
+    Private Function NbtReadName(Br As IO.BinaryReader) As String
+        Dim Length As Integer = Br.ReadInt16()
+        Dim Buf(Length - 1) As Byte
+        For i As Integer = 0 To Length - 1
+            Buf(i) = Br.ReadByte()
+        Next
+        Return System.Text.Encoding.UTF8.GetString(Buf)
+    End Function
+
+    Private Function NbtReadStringValue(Br As IO.BinaryReader) As String
+        Dim Length As Integer = Br.ReadInt16()
+        Dim Buf(Length - 1) As Byte
+        For i As Integer = 0 To Length - 1
+            Buf(i) = Br.ReadByte()
+        Next
+        Return System.Text.Encoding.UTF8.GetString(Buf)
+    End Function
+
+    Private Sub NbtSkip(Br As IO.BinaryReader, TagType As Byte)
+        Select Case TagType
+            Case 1
+                Br.ReadByte()
+            Case 2
+                Br.ReadInt16()
+            Case 3, 5
+                Br.ReadInt32()
+            Case 4, 6
+                Br.ReadInt64()
+            Case 7
+                Dim N As Integer = Br.ReadInt32()
+                For i As Integer = 1 To N
+                    Br.ReadByte()
+                Next
+            Case 8
+                NbtReadStringValue(Br)
+            Case 9
+                Dim ElemType As Byte = Br.ReadByte()
+                Dim Count As Integer = Br.ReadInt32()
+                For i As Integer = 1 To Count
+                    NbtSkip(Br, ElemType)
+                Next
+            Case 10
+                While True
+                    Dim T As Byte = Br.ReadByte()
+                    If T = 0 Then Exit While
+                    NbtReadName(Br)
+                    NbtSkip(Br, T)
+                End While
+            Case 11
+                Dim N As Integer = Br.ReadInt32()
+                For i As Integer = 1 To N
+                    Br.ReadInt32()
+                Next
+            Case 12
+                Dim N As Integer = Br.ReadInt32()
+                For i As Integer = 1 To N
+                    Br.ReadInt64()
+                Next
+        End Select
+    End Sub
+
+    Private Sub NbtWriteServers(Path As String, Items As List(Of KeyValuePair(Of String, String)))
+        Using Fs As IO.Stream = IO.File.Create(Path)
+            Using Gz As New IO.Compression.GZipStream(Fs, IO.Compression.CompressionMode.Compress)
+                Using Bw As New IO.BinaryWriter(Gz)
+                    Bw.Write(CByte(10)) 'ROOT: TAG_Compound
+                    NbtWriteName(Bw, "")
+                    Bw.Write(CByte(9)) 'TAG_List
+                    NbtWriteName(Bw, "servers")
+                    Bw.Write(CByte(10)) '元素类型：TAG_Compound
+                    Bw.Write(Items.Count)
+                    For Each Item As KeyValuePair(Of String, String) In Items
+                        Bw.Write(CByte(8))
+                        NbtWriteName(Bw, "ip")
+                        NbtWriteStringValue(Bw, Item.Key)
+                        Bw.Write(CByte(8))
+                        NbtWriteName(Bw, "name")
+                        NbtWriteStringValue(Bw, Item.Value)
+                        Bw.Write(CByte(0))
+                    Next
+                    Bw.Write(CByte(0)) '根结束
+                End Using
+            End Using
+        End Using
+    End Sub
+
+    Private Sub NbtWriteName(Bw As IO.BinaryWriter, Name As String)
+        Dim Bytes As Byte() = System.Text.Encoding.UTF8.GetBytes(Name)
+        Bw.Write(CShort(Bytes.Length))
+        Bw.Write(Bytes)
+    End Sub
+
+    Private Sub NbtWriteStringValue(Bw As IO.BinaryWriter, Value As String)
+        Dim Bytes As Byte() = System.Text.Encoding.UTF8.GetBytes(Value)
+        Bw.Write(CShort(Bytes.Length))
+        Bw.Write(Bytes)
+    End Sub
+
+End Module
