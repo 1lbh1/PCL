@@ -27,15 +27,15 @@
                     <local:MyTextBox x:Name="TextTags" Height="32" MaxLength="120" HintText="自定义标签，用逗号分隔（可选）" />
                     <TextBlock Text="支持的 MC 版本（单选）" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
                     <TextBlock x:Name="LabVerHint" Text="正在获取游戏版本列表……" FontSize="12" Foreground="{DynamicResource ColorBrush2}" Margin="0,0,0,4" />
-                    <WrapPanel x:Name="PanMcVer" Margin="0,2,0,4" />
-                    <local:MyTextBox x:Name="TextMcVer" Height="32" MaxLength="80" HintText="列表里没有的版本可以在这里补，例如 26.3" />
+                    <local:MyComboBox x:Name="ComboMcVer" Height="32" ToolTip="只能选真实存在的游戏版本，不能手填。" />
                     <TextBlock Text="加载器" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
                     <local:MyComboBox x:Name="ComboLoader" Height="32" />
                     <TextBlock Text="依赖（可选）" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
                     <local:MyTextBox x:Name="TextDeps" Height="32" MaxLength="200" HintText="这个作品需要的前置模组名或文件名，多个用逗号分隔" />
 
-                    <local:MyCheckBox x:Name="CheckChinese" Text="已支持中文" Margin="0,16,0,0" />
-                    <local:MyCheckBox x:Name="CheckAgree" Text="暂不支持中文时，同意由资源中心补充汉化" Margin="0,10,0,0" />
+                    <TextBlock Text="中文支持（二选一）" Margin="0,16,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <local:MyRadioBox x:Name="RadioChinese" Text="已支持中文" Check="RadioChinese_Check" />
+                    <local:MyRadioBox x:Name="RadioAgree" Text="暂不支持中文，同意由资源中心补充汉化" Margin="0,8,0,0" Check="RadioAgree_Check" />
                     <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
                         <local:MyButton x:Name="BtnPickFile" Text="选择文件" Width="120" />
                         <local:MyButton x:Name="BtnUpload" Text="上传" Width="120" Margin="10,0,0,0" ColorType="Highlight" />

@@ -44,7 +44,7 @@ Public Class PageOtherStore
     End Sub
 
     ''' <summary>
-    ''' 拉取官方游戏版本列表，做成单选的版本标签。
+    ''' 拉取官方游戏版本列表，塞进下拉框（和设置里的「默认版本隔离」同一个控件）。
     ''' </summary>
     Private Sub LoadVersionList()
         RunInNewThread(
@@ -62,7 +62,6 @@ Public Class PageOtherStore
                                     Dim V As String = Token("id")?.ToString
                                     If Not String.IsNullOrWhiteSpace(V) AndAlso Not Versions.Contains(V) Then Versions.Add(V)
                                 End If
-                                If Versions.Count >= 14 Then Exit For
                             Next
                         End Using
                         If Versions.Count > 0 Then Exit For
@@ -72,35 +71,18 @@ Public Class PageOtherStore
                 Next
                 RunInUi(
                     Sub()
-                        BuildVersionChips(Versions)
+                        ComboMcVer.Items.Clear()
+                        For Each Version As String In Versions
+                            ComboMcVer.Items.Add(New MyComboBoxItem With {.Content = Version})
+                        Next
                         If Versions.Count = 0 Then
-                            LabVerHint.Text = "没能获取到版本列表，直接在下面的输入框里填版本号"
+                            LabVerHint.Text = "没能获取到版本列表，检查网络后重新进入这一页"
                         Else
-                            LabVerHint.Text = $"已读取到 {Versions.Count} 个正式版，点一个选中；更老的版本在下面的输入框里填"
+                            LabVerHint.Text = $"已读取 {Versions.Count} 个正式版，点开下拉选择"
+                            ComboMcVer.SelectedIndex = 0
                         End If
                     End Sub)
             End Sub, "StoreVersionList")
-    End Sub
-
-    ''' <summary>
-    ''' 版本只能选一个。
-    ''' </summary>
-    Private Sub BuildVersionChips(Versions As List(Of String))
-        PanMcVer.Children.Clear()
-        For Each Version As String In Versions
-            Dim Chip As New MyRadioBox With {
-                .Text = Version,
-                .Margin = New Thickness(0, 2, 16, 2)
-            }
-            AddHandler Chip.Check,
-                Sub(sender As Object, e As RouteEventArgs)
-                    For Each Child As Object In PanMcVer.Children
-                        Dim Other As MyRadioBox = TryCast(Child, MyRadioBox)
-                        If Other IsNot Nothing AndAlso Other IsNot sender Then Other.Checked = False
-                    Next
-                End Sub
-            PanMcVer.Children.Add(Chip)
-        Next
     End Sub
 
     ''' <summary>
@@ -113,13 +95,27 @@ Public Class PageOtherStore
         Else
             Options = {"不需要加载器"}
         End If
-        ComboLoader.ItemsSource = Options
+        ComboLoader.Items.Clear()
+        For Each Text As String In Options
+            ComboLoader.Items.Add(New MyComboBoxItem With {.Content = Text})
+        Next
         ComboLoader.SelectedIndex = 0
     End Sub
 
     Private Sub RadioCategory_Check(sender As Object, e As RouteEventArgs) Handles RadioMod.Check, RadioPack.Check, RadioData.Check, RadioResource.Check, RadioShader.Check
         If Not IsLoaded Then Return
         UpdateLoaderOptions()
+    End Sub
+
+    ''' <summary>
+    ''' 中文支持二选一：勾上这个就把另一个取消。
+    ''' </summary>
+    Private Sub RadioChinese_Check(sender As Object, e As RouteEventArgs)
+        If RadioChinese.Checked Then RadioAgree.Checked = False
+    End Sub
+
+    Private Sub RadioAgree_Check(sender As Object, e As RouteEventArgs)
+        If RadioAgree.Checked Then RadioChinese.Checked = False
     End Sub
 
     ''' <summary>
@@ -630,23 +626,18 @@ Public Class PageOtherStore
             Return
         End If
 
-        'MC 版本单选，列表里没有就手填
+        'MC 版本：只认下拉里真实存在的版本
+        Dim Folder As String = SelectedFolder()
         Dim McVer As String = ""
-        For Each Child As Object In PanMcVer.Children
-            Dim Chip As MyRadioBox = TryCast(Child, MyRadioBox)
-            If Chip IsNot Nothing AndAlso Chip.Checked Then
-                McVer = Chip.Text.Trim()
-                Exit For
-            End If
-        Next
-        If McVer = "" Then McVer = TextMcVer.Text.Trim()
+        Dim McItem As MyComboBoxItem = TryCast(ComboMcVer.SelectedItem, MyComboBoxItem)
+        If McItem IsNot Nothing Then McVer = McItem.Content.ToString.Trim
         If McVer = "" Then
-            Hint("选一个支持的 MC 版本，或直接在输入框里填", HintType.Red)
-            TextMcVer.Focus()
+            Hint("先选一个支持的 MC 版本（下拉里没有就是没获取到列表）", HintType.Red)
             Return
         End If
         Dim Loader As String = ""
-        If ComboLoader.SelectedItem IsNot Nothing Then Loader = ComboLoader.SelectedItem.ToString.Trim
+        Dim LoaderItem As MyComboBoxItem = TryCast(ComboLoader.SelectedItem, MyComboBoxItem)
+        If LoaderItem IsNot Nothing Then Loader = LoaderItem.Content.ToString.Trim
         If Loader.StartsWithF("不需要") Then Loader = "无"
         If (SelectedFolder() = "mods" OrElse SelectedFolder() = "modpacks") AndAlso (Loader = "" OrElse Loader = "无") Then
             Hint("模组和整合包要选一个加载器", HintType.Red)
@@ -655,15 +646,13 @@ Public Class PageOtherStore
         '依赖（可选）：前置模组名或文件名
         Dim Deps As String = TextDeps.Text.Trim().Replace("，", ",")
 
-        '模组必须支持中文；没有汉化就要先同意由资源中心来汉化
-        Dim Folder As String = SelectedFolder()
-        If Folder = "mods" AndAlso Not CheckChinese.Checked Then
-            If Not CheckAgree.Checked Then
-                MyMsgBox("这个模组还没有中文支持，暂时不能直接上架。" & vbCrLf & vbCrLf &
-                         "如果同意由 PCL 资源中心为它提供汉化（包含之后的所有版本），请勾选下面的同意项后再上传。",
-                         "缺少中文支持", IsWarn:=True)
-                Return
-            End If
+        '中文支持二选一，必须选一个；没有汉化的要明确同意由资源中心补充
+        If Not RadioChinese.Checked AndAlso Not RadioAgree.Checked Then
+            MyMsgBox("请先选一项中文支持情况：" & vbCrLf & vbCrLf &
+                     "· 已经支持中文——直接选「已支持中文」。" & vbCrLf &
+                     "· 还没汉化——选「暂不支持中文，同意由资源中心补充汉化」，为它提供包含之后所有版本的汉化。",
+                     "中文支持", IsWarn:=True)
+            Return
         End If
 
         Dim fileName As String = Path.GetFileName(SelectedFile)
