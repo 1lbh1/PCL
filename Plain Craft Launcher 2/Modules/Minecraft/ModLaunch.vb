@@ -1738,9 +1738,13 @@ NextInstance:
         If Instance Is Nothing Then Instance = McInstanceSelected
         Dim Result As String = PathUtils.AddSlashSuffix(PathUtils.ToShortPath(Instance.PathVersion)) & Instance.Name & "-natives\"
         If Not (IsGBKEncoding OrElse Result.IsAsciiOnly()) Then
-            Result = Paths.AppData & ".minecraft\bin\natives\"
+            '路径含非 ASCII 字符：给每个实例单独准备一个纯 ASCII 的 Natives 目录，
+            '避免和官方启动器共用的 natives 目录互相占用，导致“修改版本”时检查失败
+            Dim Bytes As Byte() = Security.Cryptography.MD5.Create().ComputeHash(Text.Encoding.UTF8.GetBytes(Instance.PathVersion))
+            Dim Key As String = BitConverter.ToString(Bytes).Replace("-", "").Substring(0, 8).ToLower
+            Result = Paths.AppData & ".minecraft\bin\natives-" & Key & "\"
             If Not Result.IsAsciiOnly() Then
-                Result = OsDrive & "ProgramData\PCL\natives\"
+                Result = OsDrive & "ProgramData\PCL\natives-" & Key & "\"
             End If
         End If
         DirectoryUtils.Create(Result) '提前创建，这样 DirectoryUtils.Shorten 才有结果（否则在长路径下首次启动 Forge 会崩溃）
