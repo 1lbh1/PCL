@@ -1275,6 +1275,7 @@ Public Class FormMain
         OtherTest = 2
         OtherConvert = 3
         OtherStore = 6
+        OtherFeedback = 7
         InstanceOverall = 0
         InstanceSetup = 1
         InstanceModify = 2

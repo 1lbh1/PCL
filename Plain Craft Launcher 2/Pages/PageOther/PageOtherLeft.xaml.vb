@@ -85,6 +85,9 @@
             Case FormMain.PageSubType.OtherStore
                 If FrmOtherStore Is Nothing Then FrmOtherStore = New PageOtherStore
                 Return FrmOtherStore
+            Case FormMain.PageSubType.OtherFeedback
+                If FrmOtherFeedback Is Nothing Then FrmOtherFeedback = New PageOtherFeedback
+                Return FrmOtherFeedback
             Case Else
                 Throw New Exception("未知的更多子页面种类：" & ID)
         End Select
@@ -142,11 +145,10 @@
         FrmOtherHelp.SearchBox.Text = ""
     End Sub
 
-    '打开网页
-    Private Sub TryFeedback(sender As Object, e As RouteEventArgs) Handles ItemFeedback.Changed
-        If Not ItemFeedback.Checked Then Return
-        TryFeedback()
-        e.Handled = True
+    '反馈使用独立编号，点开是站内的反馈页
+    Private Sub ItemFeedback_Check(sender As Object, e As RouteEventArgs) Handles ItemFeedback.Check
+        If ItemFeedback.Tag Is Nothing Then Return
+        PageChange(FormMain.PageSubType.OtherFeedback)
     End Sub
     Public Shared Sub TryFeedback()
         If False.Equals(PageSetupSystem.IsLauncherNewest) Then

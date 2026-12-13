@@ -14,14 +14,86 @@ Public Class PageOtherStore
     Private IsLoaded As Boolean = False
     Private SelectedFile As String = Nothing
 
+    ''' <summary>预设标签，点一下就能选，不用手打。</summary>
+    Private Shared ReadOnly PresetTags As String() = {"优化", "辅助", "科技", "冒险", "装饰", "生存", "建筑", "工具", "整合", "材质", "光影", "趣味"}
+    ''' <summary>预设的 MC 版本，点一下就选上。</summary>
+    Private Shared ReadOnly PresetVersions As String() = {"1.20.1", "1.21.1", "1.21.4", "1.21.8", "26.1", "26.3"}
+    ''' <summary>本机记录的开发者身份，第一次上传时自动生成，用来区分资源是谁传的。</summary>
+    Private Shared AuthorId As String = ""
+
     Private Sub PageOtherStore_Loaded(sender As Object, e As RoutedEventArgs) Handles Me.Loaded
         PanBack.ScrollToHome()
         If IsLoaded Then Return
         IsLoaded = True
         ComboLoader.ItemsSource = New String() {"Fabric", "Forge", "NeoForge", "Quilt", "原版（无加载器）"}
         ComboLoader.SelectedIndex = 0
+        BuildChips(PanTags, PresetTags)
+        BuildChips(PanMcVer, PresetVersions)
+        LoadAuthor()
         CheckConnection()
     End Sub
+
+    ''' <summary>
+    ''' 生成一排可点的标签。
+    ''' </summary>
+    Private Sub BuildChips(Panel As WrapPanel, Presets As String())
+        Panel.Children.Clear()
+        For Each Item As String In Presets
+            Panel.Children.Add(New MyCheckBox With {
+                .Text = Item,
+                .Margin = New Thickness(0, 2, 16, 2)
+            })
+        Next
+    End Sub
+
+    ''' <summary>
+    ''' 取出这一排里勾上的标签，再并上手打的自定义项。
+    ''' </summary>
+    Private Function CollectChips(Panel As WrapPanel, Extra As String) As String
+        Dim Result As New List(Of String)
+        For Each Child As Object In Panel.Children
+            Dim Chip As MyCheckBox = TryCast(Child, MyCheckBox)
+            If Chip IsNot Nothing AndAlso Chip.Checked Then Result.Add(Chip.Text.Trim())
+        Next
+        For Each Part As String In Extra.Split(New Char() {","c, "，"c, "、"c, " "c}, StringSplitOptions.RemoveEmptyEntries)
+            Dim T As String = Part.Trim()
+            If T <> "" AndAlso Not Result.Contains(T) Then Result.Add(T)
+        Next
+        Return String.Join(",", Result)
+    End Function
+
+    ''' <summary>
+    ''' 读取本机的开发者身份；没有就生成一个（相当于自动注册一个开发者号）。
+    ''' </summary>
+    Private Sub LoadAuthor()
+        Try
+            Dim FilePath As String = Paths.AppDataThenName & "StoreAuthor.json"
+            If File.Exists(FilePath) Then
+                Dim O As JObject = JObject.Parse(File.ReadAllText(FilePath))
+                TextAuthor.Text = If(O("name")?.ToString, "")
+                AuthorId = If(O("id")?.ToString, "")
+            End If
+            If String.IsNullOrEmpty(AuthorId) Then AuthorId = "dev-" & Guid.NewGuid().ToString("N").Substring(0, 8)
+            If String.IsNullOrWhiteSpace(TextAuthor.Text) Then TextAuthor.Text = Environment.UserName
+        Catch ex As Exception
+            Logger.Warn(ex, "读取开发者身份失败")
+            If String.IsNullOrEmpty(AuthorId) Then AuthorId = "dev-" & Guid.NewGuid().ToString("N").Substring(0, 8)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 保存开发者身份，下次上传还用这个。
+    ''' </summary>
+    Private Sub SaveAuthor(Name As String)
+        Try
+            Dim FilePath As String = Paths.AppDataThenName & "StoreAuthor.json"
+            Dim O As New JObject From {{"name", Name}, {"id", AuthorId}}
+            File.WriteAllText(FilePath, O.ToString())
+        Catch ex As Exception
+            Logger.Warn(ex, "保存开发者身份失败")
+        End Try
+    End Sub
+
 
 #Region "令牌与请求"
 
@@ -161,9 +233,16 @@ Public Class PageOtherStore
                             .FileSize = If(Token("size")?.ToObject(Of Long), 0)
                         }
                         It.Meta = GetMeta(Folder, Name)
+                        Dim Author As String = "未知来源"
                         Dim Extra As String = ""
-                        If It.Meta IsNot Nothing Then Extra = $"　·　MC {If(It.Meta("mc")?.ToString, "?")}　·　{If(It.Meta("loader")?.ToString, "?")}"
-                        It.Display = $"{Name}　·　{CategoryName(Folder)}　·　{Math.Round(It.FileSize / 1024 / 1024, 1)} MB{Extra}"
+                        If It.Meta IsNot Nothing Then
+                            Author = If(It.Meta("author")?.ToString, "")
+                            If String.IsNullOrWhiteSpace(Author) Then Author = "未知来源"
+                            Extra = $"　·　MC {If(It.Meta("mc")?.ToString, "?")}　·　{If(It.Meta("loader")?.ToString, "?")}"
+                            Dim Deps As String = If(It.Meta("deps")?.ToString, "")
+                            If Not String.IsNullOrWhiteSpace(Deps) Then Extra &= $"　·　需要 {Deps}"
+                        End If
+                        It.Display = $"👤 {Author}　·　{Name}　·　{CategoryName(Folder)}　·　{Math.Round(It.FileSize / 1024 / 1024, 1)} MB{Extra}"
                         Items.Add(It)
                     Next
                 Catch ex As Exception
@@ -459,11 +538,26 @@ Public Class PageOtherStore
             Return
         End If
 
+        '上传者名称会记在本机，作为来源标识
+        Dim AuthorName As String = TextAuthor.Text.Trim()
+        If AuthorName = "" Then
+            Hint("填一下上传者名称，用来区分这个资源是谁传的", HintType.Red)
+            TextAuthor.Focus()
+            Return
+        End If
+        SaveAuthor(AuthorName)
+
+        '标签必须至少选一个
+        Dim Tags As String = CollectChips(PanTags, TextTags.Text)
+        If Tags = "" Then
+            Hint("至少选一个标签，方便别人找到这个作品", HintType.Red)
+            Return
+        End If
+
         'MC 版本与加载器都是必填，不然没法判断该装到哪个版本上
-        Dim McVer As String = TextMcVer.Text.Trim()
+        Dim McVer As String = CollectChips(PanMcVer, TextMcVer.Text)
         If McVer = "" Then
-            Hint("请填写这个作品支持的 MC 版本，多个用逗号分隔", HintType.Red)
-            TextMcVer.Focus()
+            Hint("至少点选一个支持的 MC 版本", HintType.Red)
             Return
         End If
         Dim Loader As String = ""
@@ -472,6 +566,8 @@ Public Class PageOtherStore
             Hint("请选择这个作品的加载器", HintType.Red)
             Return
         End If
+        '依赖（可选）：前置模组名或文件名
+        Dim Deps As String = TextDeps.Text.Trim().Replace("，", ",")
 
         '模组必须支持中文；没有汉化就要先同意由资源中心来汉化
         Dim Folder As String = SelectedFolder()
@@ -494,7 +590,6 @@ Public Class PageOtherStore
         End If
 
         Dim Desc As String = TextDesc.Text.Trim().Replace(vbCrLf, " ").Replace(vbLf, " ")
-        Dim Tags As String = TextTags.Text.Trim()
         Dim RawDesc As String = TextDesc.Text.Trim()
         LabLog.Text = "正在上传……"
         RunInNewThread(
@@ -533,9 +628,12 @@ Public Class PageOtherStore
                         Dim Meta As New JObject From {
                             {"name", Name},
                             {"desc", TextDesc.Text.Trim()},
-                            {"tags", TextTags.Text.Trim()},
+                            {"tags", Tags},
                             {"mc", McVer},
                             {"loader", Loader},
+                            {"deps", Deps},
+                            {"author", AuthorName},
+                            {"authorId", AuthorId},
                             {"category", Folder},
                             {"file", fileName},
                             {"time", Date.Now.ToString("yyyy-MM-dd HH:mm:ss")}

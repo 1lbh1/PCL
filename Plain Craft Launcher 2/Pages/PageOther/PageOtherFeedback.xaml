@@ -1,0 +1,38 @@
+﻿<local:MyPageRight
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:PCL" x:Class="PageOtherFeedback"
+    PanScroll="PanBack">
+    <local:MyScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" x:Name="PanBack">
+        <StackPanel Margin="25,10">
+            <local:MyCard Margin="0,15" Title="提交反馈">
+                <StackPanel Margin="21,40,21,16">
+                    <TextBlock Text="类型" Margin="0,0,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <StackPanel Orientation="Horizontal">
+                        <local:MyRadioBox x:Name="RadioBug" Text="问题 / Bug" Checked="True" />
+                        <local:MyRadioBox x:Name="RadioSuggest" Text="建议" Margin="14,0,0,0" />
+                        <local:MyRadioBox x:Name="RadioOther" Text="其他" Margin="14,0,0,0" />
+                    </StackPanel>
+                    <TextBlock Text="标题" Margin="0,14,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <local:MyTextBox x:Name="TextTitle" Height="32" MaxLength="80" HintText="一句话说清问题" />
+                    <TextBlock Text="详细描述" Margin="0,14,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <local:MyTextBox x:Name="TextBody" Height="150" MaxLength="4000" HintText="什么操作、看到什么、期待什么，写清楚更容易定位" />
+                    <local:MyCheckBox x:Name="CheckLog" Text="附带启动器日志（Log1.txt 末尾部分，方便定位问题）" Margin="0,14,0,0" Checked="True" />
+                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                        <local:MyButton x:Name="BtnSubmit" Text="提交反馈" Width="120" ColorType="Highlight" />
+                        <local:MyButton x:Name="BtnIssues" Text="查看反馈列表" Width="130" Margin="10,0,0,0" />
+                        <local:MyButton x:Name="BtnLogFolder" Text="打开日志文件夹" Width="130" Margin="10,0,0,0" />
+                    </StackPanel>
+                    <TextBlock x:Name="LabStatus" Text="写好后点提交，会把内容填进新建反馈页并复制一份到剪贴板。" Margin="0,12,0,0" FontSize="12.5" TextWrapping="Wrap" Foreground="{DynamicResource ColorBrush2}" />
+                </StackPanel>
+            </local:MyCard>
+            <local:MyCard Margin="0,0,0,25" Title="最近的反馈">
+                <StackPanel Margin="21,40,21,16">
+                    <TextBlock x:Name="LabListEmpty" Text="正在读取……" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <StackPanel x:Name="PanList" />
+                    <local:MyButton x:Name="BtnRefresh" Text="刷新" Width="100" Margin="0,12,0,0" />
+                </StackPanel>
+            </local:MyCard>
+        </StackPanel>
+    </local:MyScrollViewer>
+</local:MyPageRight>

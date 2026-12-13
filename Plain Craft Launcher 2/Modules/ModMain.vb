@@ -399,6 +399,7 @@ EndHint:
     Public FrmOtherTest As PageOtherTest
     Public FrmOtherConvert As PageDatumConvert
     Public FrmOtherStore As PageOtherStore
+    Public FrmOtherFeedback As PageOtherFeedback
 
     '登录页面声明
     Public FrmLoginLegacy As PageLoginLegacy

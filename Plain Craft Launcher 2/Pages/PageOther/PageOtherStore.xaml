@@ -20,12 +20,18 @@
                     <local:MyTextBox x:Name="TextName" Height="32" MaxLength="60" />
                     <TextBlock Text="介绍" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
                     <local:MyTextBox x:Name="TextDesc" Height="76" MaxLength="500" />
-                    <TextBlock Text="标签（用逗号分隔）" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
-                    <local:MyTextBox x:Name="TextTags" Height="32" MaxLength="120" />
-                    <TextBlock Text="支持的 MC 版本（必填，多个用逗号分隔）" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
-                    <local:MyTextBox x:Name="TextMcVer" Height="32" MaxLength="80" HintText="例如 1.20.1, 1.21.4, 26.1" />
-                    <TextBlock Text="加载器（必填）" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <TextBlock Text="上传者名称（用于区分来源，会记住）" Margin="0,14,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <local:MyTextBox x:Name="TextAuthor" Height="32" MaxLength="24" />
+                    <TextBlock Text="标签（至少选一个，可再补自定义标签）" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <WrapPanel x:Name="PanTags" Margin="0,2,0,4" />
+                    <local:MyTextBox x:Name="TextTags" Height="32" MaxLength="120" HintText="自定义标签，用逗号分隔（可选）" />
+                    <TextBlock Text="支持的 MC 版本（点选，可多选）" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <WrapPanel x:Name="PanMcVer" Margin="0,2,0,4" />
+                    <local:MyTextBox x:Name="TextMcVer" Height="32" MaxLength="80" HintText="表格里没有的版本可以在这里补，用逗号分隔" />
+                    <TextBlock Text="加载器（必选）" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
                     <local:MyComboBox x:Name="ComboLoader" Height="32" />
+                    <TextBlock Text="依赖（可选）" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                    <local:MyTextBox x:Name="TextDeps" Height="32" MaxLength="200" HintText="这个作品需要的前置模组名或文件名，多个用逗号分隔" />
 
                     <local:MyCheckBox x:Name="CheckChinese" Text="此作品已支持中文" Margin="0,16,0,0" />
                     <local:MyCheckBox x:Name="CheckAgree" Text="若尚无汉化，我同意由 PCL 资源中心为该作品提供汉化" Margin="0,10,0,0" />

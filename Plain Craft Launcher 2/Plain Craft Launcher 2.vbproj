@@ -373,6 +373,9 @@
     <Compile Include="Pages\PageOther\PageOtherStore.xaml.vb">
       <DependentUpon>PageOtherStore.xaml</DependentUpon>
     </Compile>
+    <Compile Include="Pages\PageOther\PageOtherFeedback.xaml.vb">
+      <DependentUpon>PageOtherFeedback.xaml</DependentUpon>
+    </Compile>
     <Compile Include="Pages\PageOther\PageDatumConvert.xaml.vb">
       <DependentUpon>PageDatumConvert.xaml</DependentUpon>
     </Compile>
@@ -625,6 +628,10 @@
     <Page Include="Pages\PageOther\PageOtherAbout.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Pages\PageOther\PageOtherFeedback.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
     </Page>
     <Page Include="Pages\PageOther\PageOtherStore.xaml">
       <SubType>Designer</SubType>
