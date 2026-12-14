@@ -163,40 +163,37 @@ Public Class PageOtherTest
     End Sub
 
     Private Sub BtnMemory_Click() Handles BtnMemory.Click
+        If Not BtnMemory.IsEnabled Then Return
+        Hint("正在执行内存优化，请稍候…")
         BtnMemory.IsEnabled = False
-        BtnMemory.Text = "优化中…"
         RunInNewThread(
             Sub()
                 Dim freed As Long = MemoryOptimizeInternal(False)
                 RunInUi(
                     Sub()
                         BtnMemory.IsEnabled = True
-                        BtnMemory.Text = "内存优化"
-                        MyMsgBox("已整理启动器自身占用的物理内存，本次释放约 " & Math.Round(freed / 1024 / 1024, 1) & " MB。" & vbCrLf & vbCrLf &
-                                 "说明：回收的是 PCL 自己以及它加载过的缓存占用的内存，正在运行的 Minecraft / Java 进程不在范围内；把 PCL 长期挂在托盘时效果更明显。", "内存优化")
+                        Hint("内存优化完成，共释放 " & Math.Round(freed / 1024 / 1024, 1) & " MB 内存", HintType.Green)
                     End Sub)
             End Sub, "百宝箱内存优化")
     End Sub
 
     Private Sub BtnRubbish_Click() Handles BtnRubbish.Click
+        If Not BtnRubbish.IsEnabled Then Return
+        Hint("正在清理游戏垃圾，请稍候…")
         BtnRubbish.IsEnabled = False
-        BtnRubbish.Text = "清理中…"
         RunInNewThread(
             Sub()
                 Dim res = RubbishClearInternal()
                 RunInUi(
                     Sub()
                         BtnRubbish.IsEnabled = True
-                        BtnRubbish.Text = "清理游戏垃圾"
-                        MyMsgBox("删除文件：" & res.Item1 & " 个" & vbCrLf &
-                                 "释放空间：" & Math.Round(res.Item2 / 1024 / 1024, 2) & " MB" & vbCrLf & vbCrLf &
-                                 "清理范围：" & PathTemp & "（临时文件、下载缓存、皮肤缓存、HTTP 缓存）" & vbCrLf &
-                                 "只处理 24 小时之前的临时与缓存文件，不触碰存档、模组、资源包、光影和版本文件。", "清理游戏垃圾")
+                        Hint("清理完成，删除 " & res.Item1 & " 个文件，释放 " & Math.Round(res.Item2 / 1024 / 1024, 1) & " MB 空间", HintType.Green)
                     End Sub)
             End Sub, "百宝箱清理垃圾")
     End Sub
 
 #End Region
+
 #Region "百宝箱：下载自定义文件"
 
     Public Shared Sub StartCustomDownload(Url As String, FileName As String, Optional Folder As String = Nothing)
