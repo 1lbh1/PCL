@@ -643,8 +643,8 @@ Public Class PageOtherStore
             Hint("模组和整合包要选一个加载器", HintType.Red)
             Return
         End If
-        '依赖（可选）：前置模组名或文件名
-        Dim Deps As String = TextDeps.Text.Trim().Replace("，", ",")
+        '依赖字段已移除，旧资源里的 deps 仍能正常显示
+        Dim Deps As String = ""
 
         '中文支持二选一，必须选一个；没有汉化的要明确同意由资源中心补充
         If Not RadioChinese.Checked AndAlso Not RadioAgree.Checked Then
@@ -739,6 +739,77 @@ Public Class PageOtherStore
         Hint("正在刷新列表……", Log:=False)
         RunInNewThread(Sub() RefreshList(), "StoreRefresh")
     End Sub
+
+#End Region
+
+#Region "拖拽上传"
+
+    ''' <summary>
+    ''' 在资源中心页面拖入文件：按当前选中的分类校验，通过就当作要上传的文件，不会安装到游戏。
+    ''' 返回 True 表示这次拖拽已经被处理（无论成功还是提示失败）。
+    ''' </summary>
+    Public Function HandleDrop(PathList As List(Of String)) As Boolean
+        If PathList Is Nothing OrElse PathList.Count = 0 Then Return False
+        Dim FilePath As String = PathList(0)
+        If PathList.Count > 1 Then
+            Hint("一次只能拖入一个文件来上传", HintType.Red)
+            Return True
+        End If
+        If Not File.Exists(FilePath) Then Return False
+
+        Dim Folder As String = SelectedFolder()
+        Dim Category As String = CategoryName(Folder)
+        Dim Ext As String = PathUtils.GetExtension(FilePath).ToLowerInvariant()
+
+        '模组分类只认模组文件；其它分类只认压缩包
+        Dim Accepted As Boolean
+        If Folder = "mods" Then
+            Accepted = {"jar", "litemod"}.Contains(Ext)
+        ElseIf Folder = "modpacks" Then
+            Accepted = {"zip", "mrpack", "7z"}.Contains(Ext)
+        Else
+            Accepted = Ext = "zip"
+        End If
+        If Not Accepted Then
+            Hint("PCL 无法确定适合的操作……", HintType.Red)
+            Return True
+        End If
+
+        '文件头检查：压缩包 / 模组文件必须是有效格式，否则直接判为上传失败
+        If Not CheckFileHeader(FilePath, Ext) Then
+            Hint($"上传失败：{Path.GetFileName(FilePath)} 的文件头不对，可能已损坏或并不是{Category}文件", HintType.Red)
+            Return True
+        End If
+
+        SelectedFile = FilePath
+        Dim Info As New FileInfo(FilePath)
+        LabFile.Text = $"已选择：{Info.Name}（{Math.Round(Info.Length / 1024 / 1024, 1)} MB）"
+        If TextName.Text.Trim = "" Then TextName.Text = Path.GetFileNameWithoutExtension(FilePath)
+        Hint($"已把 {Info.Name} 当作要上传的{Category}，填好信息后点「上传」", HintType.Green)
+        Return True
+    End Function
+
+    ''' <summary>
+    ''' 简单的文件头校验：zip 系（含 jar / mrpack / litemod）看 PK，7z 看 7z 标记。
+    ''' </summary>
+    Private Function CheckFileHeader(FilePath As String, Ext As String) As Boolean
+        Try
+            Using Fs As Stream = File.OpenRead(FilePath)
+                Dim Head(5) As Byte
+                Dim Count As Integer = Fs.Read(Head, 0, 6)
+                If Ext = "7z" Then
+                    Return Count >= 6 AndAlso Head(0) = &H37 AndAlso Head(1) = &H7A AndAlso Head(2) = &HBC AndAlso Head(3) = &HAF
+                Else
+                    'PK\x03\x04 普通压缩包，PK\x05\x06 空包，PK\x07\x08 分卷
+                    Return Count >= 4 AndAlso Head(0) = &H50 AndAlso Head(1) = &H4B AndAlso
+                           ((Head(2) = &H3 AndAlso Head(3) = &H4) OrElse (Head(2) = &H5 AndAlso Head(3) = &H6) OrElse (Head(2) = &H7 AndAlso Head(3) = &H8))
+                End If
+            End Using
+        Catch ex As Exception
+            Logger.Warn(ex, $"检查文件头失败：{FilePath}")
+            Return False
+        End Try
+    End Function
 
 #End Region
 

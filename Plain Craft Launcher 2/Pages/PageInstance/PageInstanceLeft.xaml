@@ -39,5 +39,7 @@
                 </x:Array>
             </local:MyListItem.Buttons>
         </local:MyListItem>
+    <local:MyListItem x:Name="ItemServer" IsScaleAnimationEnabled="False" Type="RadioBox" Tag="6" MinPaddingRight="35" Height="36" VerticalAlignment="Top" Title="服务器列表" LogoScale="0.85"
+                          Logo="M192 128H832V416H192ZM192 576H832V864H192ZM256 208H352V336H256ZM256 656H352V784H256ZM416 208H576V336H416ZM416 656H576V784H416Z" />
     </StackPanel>
 </local:MyPageLeft>

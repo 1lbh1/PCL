@@ -1068,9 +1068,17 @@ Public Class FormMain
                 If DirectoryUtils.Exists(Item) AndAlso Not FileUtils.Exists(Item) Then FolderList.Add(Item)
             Next
             If FolderList.Any Then
+                If FrmMain.PageCurrent = FormMain.PageType.Other AndAlso FrmMain.PageCurrentSub = FormMain.PageSubType.OtherStore Then
+                    Hint("资源中心只接受单个文件，文件夹请拖到 版本设置 → Mod 管理 里", HintType.Red)
+                    Return
+                End If
                 Logger.Info($"接受文件夹拖拽：{FolderList.First} 等 {FolderList.Count} 个文件夹")
                 PageInstanceMod.InstallModsFromFolder(FolderList)
                 Return
+            End If
+            '资源中心页面：拖入的文件按当前分类当作要上传的资源，不安装
+            If FrmMain.PageCurrent = FormMain.PageType.Other AndAlso FrmMain.PageCurrentSub = FormMain.PageSubType.OtherStore AndAlso FrmOtherStore IsNot Nothing Then
+                If FrmOtherStore.HandleDrop(FilePathList.ToList()) Then Return
             End If
             '基础检查
             If Not FileUtils.Exists(FilePathList.First) Then
@@ -1292,6 +1300,7 @@ Public Class FormMain
         InstanceMod = 3
         InstanceModDisabled = 4
         InstanceExport = 5
+        InstanceServer = 6
     End Enum
     ''' <summary>
     ''' 获取次级页面的名称。若并非次级页面则返回空字符串，故可以以此判断是否为次级页面。

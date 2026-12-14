@@ -362,7 +362,7 @@ Public Module ModServerLink
 
     ' ———— 极简 NBT：只关心 servers 里的 ip / name ————
 
-    Private Function NbtReadServers(Path As String) As List(Of KeyValuePair(Of String, String))
+    Friend Function NbtReadServers(Path As String) As List(Of KeyValuePair(Of String, String))
         Dim Items As New List(Of KeyValuePair(Of String, String))
         Using Fs As IO.Stream = IO.File.OpenRead(Path)
             Using Gz As New IO.Compression.GZipStream(Fs, IO.Compression.CompressionMode.Decompress)
@@ -467,7 +467,7 @@ Public Module ModServerLink
         End Select
     End Sub
 
-    Private Sub NbtWriteServers(Path As String, Items As List(Of KeyValuePair(Of String, String)))
+    Friend Sub NbtWriteServers(Path As String, Items As List(Of KeyValuePair(Of String, String)))
         Using Fs As IO.Stream = IO.File.Create(Path)
             Using Gz As New IO.Compression.GZipStream(Fs, IO.Compression.CompressionMode.Compress)
                 Using Bw As New IO.BinaryWriter(Gz)
