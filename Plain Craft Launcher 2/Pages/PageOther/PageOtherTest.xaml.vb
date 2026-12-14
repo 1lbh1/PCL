@@ -1,4 +1,4 @@
-Imports System.Diagnostics
+﻿Imports System.Diagnostics
 Imports System.IO
 Imports System.Net.Http
 Imports System.Runtime.InteropServices
@@ -72,8 +72,10 @@ Public Class PageOtherTest
 
 #Region "百宝箱：今日人品"
 
+    Private Shared ReadOnly JrrpRandom As New Random()
+
     Public Shared Sub Jrrp()
-        Dim score As Integer = New Random().Next(0, 101)
+        Dim score As Integer = JrrpRandom.Next(0, 101)
         Dim comment As String
         Select Case True
             Case score = 100 : comment = "满分！你今天适合去买彩票，不过记得把奖金分我一半。"
@@ -124,15 +126,19 @@ Public Class PageOtherTest
 #Region "百宝箱：清理游戏垃圾"
 
     Public Shared Sub RubbishClear()
-        Dim freed As Long = 0
+        Dim res = RubbishClearInternal()
+        Hint("清理完成，删除了 " & res.Item1 & " 个文件，释放约 " & Math.Round(res.Item2 / 1024 / 1024, 1) & " MB 空间", HintType.Green)
+    End Sub
+
+    ''' <summary>清理 PCL 临时目录中 24 小时之前的临时与缓存文件，返回 (文件数, 字节数)。</summary>
+    Public Shared Function RubbishClearInternal() As Tuple(Of Integer, Long)
         Dim count As Integer = 0
+        Dim freed As Long = 0
         Try
-            '清理 7 天以前的临时文件
-            For Each folder In {PathTemp, PathTemp & "Cache\"}
-                If Not Directory.Exists(folder) Then Continue For
-                For Each file In New DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories)
+            If Directory.Exists(PathTemp) Then
+                For Each file In New DirectoryInfo(PathTemp).EnumerateFiles("*", SearchOption.AllDirectories)
                     Try
-                        If (Now - file.LastWriteTime).TotalDays < 7 Then Continue For
+                        If (Now - file.LastWriteTime).TotalHours < 24 Then Continue For
                         Dim size As Long = file.Length
                         file.Delete()
                         freed += size
@@ -141,15 +147,56 @@ Public Class PageOtherTest
                         '被占用的文件跳过
                     End Try
                 Next
-            Next
+            End If
         Catch ex As Exception
             Logger.Warn(ex, "清理游戏垃圾失败")
         End Try
-        Hint($"清理完成，删除了 {count} 个文件，释放约 {Math.Round(freed / 1024 / 1024, 1)} MB 空间", HintType.Green)
-    End Sub
+        Return New Tuple(Of Integer, Long)(count, freed)
+    End Function
 
 #End Region
 
+#Region "百宝箱：按钮绑定"
+
+    Private Sub BtnLuck_Click() Handles BtnLuck.Click
+        Jrrp()
+    End Sub
+
+    Private Sub BtnMemory_Click() Handles BtnMemory.Click
+        BtnMemory.IsEnabled = False
+        BtnMemory.Text = "优化中…"
+        RunInNewThread(
+            Sub()
+                Dim freed As Long = MemoryOptimizeInternal(False)
+                RunInUi(
+                    Sub()
+                        BtnMemory.IsEnabled = True
+                        BtnMemory.Text = "内存优化"
+                        MyMsgBox("已整理启动器自身占用的物理内存，本次释放约 " & Math.Round(freed / 1024 / 1024, 1) & " MB。" & vbCrLf & vbCrLf &
+                                 "说明：回收的是 PCL 自己以及它加载过的缓存占用的内存，正在运行的 Minecraft / Java 进程不在范围内；把 PCL 长期挂在托盘时效果更明显。", "内存优化")
+                    End Sub)
+            End Sub, "百宝箱内存优化")
+    End Sub
+
+    Private Sub BtnRubbish_Click() Handles BtnRubbish.Click
+        BtnRubbish.IsEnabled = False
+        BtnRubbish.Text = "清理中…"
+        RunInNewThread(
+            Sub()
+                Dim res = RubbishClearInternal()
+                RunInUi(
+                    Sub()
+                        BtnRubbish.IsEnabled = True
+                        BtnRubbish.Text = "清理游戏垃圾"
+                        MyMsgBox("删除文件：" & res.Item1 & " 个" & vbCrLf &
+                                 "释放空间：" & Math.Round(res.Item2 / 1024 / 1024, 2) & " MB" & vbCrLf & vbCrLf &
+                                 "清理范围：" & PathTemp & "（临时文件、下载缓存、皮肤缓存、HTTP 缓存）" & vbCrLf &
+                                 "只处理 24 小时之前的临时与缓存文件，不触碰存档、模组、资源包、光影和版本文件。", "清理游戏垃圾")
+                    End Sub)
+            End Sub, "百宝箱清理垃圾")
+    End Sub
+
+#End Region
 #Region "百宝箱：下载自定义文件"
 
     Public Shared Sub StartCustomDownload(Url As String, FileName As String, Optional Folder As String = Nothing)
