@@ -94,31 +94,133 @@ Public Class PageOtherTest
 
 #Region "百宝箱：内存优化"
 
+    '参照 PCL 原版思路：先把自身能释放的释放掉，再逐个压缩其它进程的工作集，
+    '把物理内存尽量腾出来（这样启动游戏时才有真正意义上“更多可用内存”）。
     <DllImport("psapi.dll")>
     Private Shared Function EmptyWorkingSet(hProcess As IntPtr) As Boolean
     End Function
 
+    <DllImport("kernel32.dll", SetLastError:=True)>
+    Private Shared Function OpenProcess(dwDesiredAccess As Integer, bInheritHandle As Boolean, dwProcessId As Integer) As IntPtr
+    End Function
+
+    <DllImport("kernel32.dll", SetLastError:=True)>
+    Private Shared Function CloseHandle(hObject As IntPtr) As Boolean
+    End Function
+
+    <DllImport("advapi32.dll", SetLastError:=True)>
+    Private Shared Function OpenProcessToken(hProcess As IntPtr, desiredAccess As Integer, ByRef tokenHandle As IntPtr) As Boolean
+    End Function
+
+    <DllImport("advapi32.dll", SetLastError:=True, CharSet:=CharSet.Unicode)>
+    Private Shared Function LookupPrivilegeValue(lpSystemName As String, lpName As String, ByRef luid As LUID) As Boolean
+    End Function
+
+    <DllImport("advapi32.dll", SetLastError:=True)>
+    Private Shared Function AdjustTokenPrivileges(tokenHandle As IntPtr, disableAllPrivileges As Boolean,
+                                                  ByRef newState As TOKEN_PRIVILEGES, bufferLength As Integer,
+                                                  ByRef previousState As TOKEN_PRIVILEGES, ByRef returnLength As Integer) As Boolean
+    End Function
+
+    <StructLayout(LayoutKind.Sequential)>
+    Private Structure LUID
+        Public LowPart As Integer
+        Public HighPart As Integer
+    End Structure
+
+    <StructLayout(LayoutKind.Sequential)>
+    Private Structure LUID_AND_ATTRIBUTES
+        Public Luid As LUID
+        Public Attributes As Integer
+    End Structure
+
+    <StructLayout(LayoutKind.Sequential)>
+    Private Structure TOKEN_PRIVILEGES
+        Public PrivilegeCount As Integer
+        Public Privileges As LUID_AND_ATTRIBUTES
+    End Structure
+
+    ''' <summary>不需要管理员也能尝试提权，失败就算了。</summary>
+    Private Shared Sub TryEnablePrivilege(Name As String)
+        Dim Token As IntPtr = IntPtr.Zero
+        Try
+            'TOKEN_ADJUST_PRIVILEGES(0x20) | TOKEN_QUERY(0x8)
+            If Not OpenProcessToken(Process.GetCurrentProcess().Handle, &H28, Token) Then Return
+            Dim Id As New LUID
+            If Not LookupPrivilegeValue(Nothing, Name, Id) Then Return
+            Dim State As New TOKEN_PRIVILEGES With {.PrivilegeCount = 1}
+            State.Privileges.Luid = Id
+            State.Privileges.Attributes = 2 'SE_PRIVILEGE_ENABLED
+            Dim Previous As New TOKEN_PRIVILEGES
+            Dim Returned As Integer = 0
+            AdjustTokenPrivileges(Token, False, State, 0, Previous, Returned)
+        Catch ex As Exception
+            Logger.Warn(ex, $"提权失败：{Name}")
+        Finally
+            If Token <> IntPtr.Zero Then CloseHandle(Token)
+        End Try
+    End Sub
+
     Public Shared Sub MemoryOptimize(ShowHint As Boolean)
         Dim freed As Long = MemoryOptimizeInternal(ShowHint)
         If ShowHint Then
-            Hint($"内存优化完成，释放了约 {Math.Round(freed / 1024 / 1024, 1)} MB 内存", HintType.Green)
+            Hint("内存优化完成，可用内存增加 " & Math.Round(freed / 1024 / 1024, 1) & " MB", HintType.Green)
         End If
     End Sub
 
+    ''' <summary>
+    ''' 内存优化：整理自身 + 逐个压缩其它进程工作集，返回可用物理内存的增加量（字节）。
+    ''' </summary>
     Public Shared Function MemoryOptimizeInternal(ShowHint As Boolean) As Long
-        Dim proc As Process = Process.GetCurrentProcess()
-        Dim before As Long = proc.WorkingSet64
+        Dim AvailableBefore As Long = CLng(My.Computer.Info.AvailablePhysicalMemory)
+        Dim Self As Process = Process.GetCurrentProcess()
+
+        '1. 先把自己能吐的吐掉
         Try
             GC.Collect()
             GC.WaitForPendingFinalizers()
             GC.Collect()
-            EmptyWorkingSet(proc.Handle)
+            EmptyWorkingSet(Self.Handle)
         Catch ex As Exception
-            Logger.Warn(ex, "内存优化失败")
+            Logger.Warn(ex, "整理自身内存失败")
         End Try
-        proc.Refresh()
-        Dim after As Long = proc.WorkingSet64
-        Return Math.Max(0L, before - after)
+
+        '2. 压缩其它进程
+        TryEnablePrivilege("SeProfileSingleProcessPrivilege")
+        TryEnablePrivilege("SeDebugPrivilege")
+        Dim SuccessCount As Integer = 0
+        Dim SkipCount As Integer = 0
+        Dim SelfId As Integer = Self.Id
+        Dim ProtectedNames As String() = {"system", "idle", "registry", "memory compression", "csrss", "wininit",
+                                          "services", "lsass", "smss", "svchost", "dwm", "audiodg",
+                                          "java", "javaw"}
+        For Each Item As Process In Process.GetProcesses()
+            Try
+                Dim Id As Integer = Item.Id
+                If Id <= 4 OrElse Id = SelfId Then Continue For
+                If ProtectedNames.Contains(Item.ProcessName.ToLower()) Then Continue For
+                Dim Handle As IntPtr = OpenProcess(&H400 Or &H100, False, Id) 'PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA
+                If Handle = IntPtr.Zero Then
+                    SkipCount += 1
+                Else
+                    Try
+                        If EmptyWorkingSet(Handle) Then SuccessCount += 1 Else SkipCount += 1
+                    Finally
+                        CloseHandle(Handle)
+                    End Try
+                End If
+            Catch
+                SkipCount += 1
+            Finally
+                Item.Dispose()
+            End Try
+        Next
+
+        Thread.Sleep(150) '给系统一点时间把内存还回可用列表
+        Dim AvailableAfter As Long = CLng(My.Computer.Info.AvailablePhysicalMemory)
+        Dim Freed As Long = Math.Max(0L, AvailableAfter - AvailableBefore)
+        Logger.Info($"内存优化：压缩了 {SuccessCount} 个进程，跳过 {SkipCount} 个，可用内存增加 {Math.Round(Freed / 1024 / 1024, 1)} MB")
+        Return Freed
     End Function
 
 #End Region
