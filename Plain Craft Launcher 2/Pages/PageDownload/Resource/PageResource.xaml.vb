@@ -154,6 +154,18 @@ Public Class PageResource
                     ShowLoaderDesc:=Loader.Input.ModLoaders = ModLoaders.None AndAlso (PageType = ResourceTypes.Mod OrElse PageType = ResourceTypes.ModPack),
                     ProjectModLoaders:=Storage.ProjectModLoaders.GetOrDefault(Result.Id, Result.ModLoaders)))
             Next
+            '记录本页缓存（最多保留 4 页，第 1 页永久保留），并后台预拉取下一页的一部分
+            Try
+                Dim ThisLogos As New List(Of String)
+                For i = Index To Index + Math.Min(Storage.Results.Count - Index, PAGE_SIZE) - 1
+                    Dim Logo As String = Storage.Results(i).LogoUrl
+                    If Not String.IsNullOrEmpty(Logo) Then ThisLogos.Add(Logo)
+                Next
+                ResourceFetchEngine.TouchPageCache(Page, ThisLogos)
+                StartNextPagePrefetch()
+            Catch ex As Exception
+                Logger.Warn(ex, "资源列表缓存处理出错")
+            End Try
             '页码
             CardPages.Visibility = If(Storage.Results.Count > 40 OrElse
                                       Storage.CurseForgeOffset < Storage.CurseForgeTotal OrElse Storage.ModrinthOffset < Storage.ModrinthTotal,
@@ -255,6 +267,66 @@ Public Class PageResource
             Grid.SetColumnSpan(TextSearchVersion, 2)
             ComboSearchLoader.SelectedIndex = 0
         End If
+    End Sub
+
+#End Region
+
+#Region "下一页预拉取"
+
+    '后台预拉取下一页：只拉下一页的前一半列表数据，并把对应图标拉进缓存文件夹（只存不显示）
+    Private Sub StartNextPagePrefetch()
+        Try
+            Dim CurPage As Integer = Page
+            Dim NextStart As Integer = (CurPage + 1) * PAGE_SIZE
+            Dim NextTarget As Integer = NextStart + PAGE_SIZE \ 2
+            If Storage.Results.Count >= NextTarget Then Return '下一页的数据已经够了
+            Dim BaseRequest As ResourceSearcher.SearchRequest = Loader.Input
+            If BaseRequest Is Nothing Then Return
+            Dim PreRequest As New ResourceSearcher.SearchRequest(PageType, Storage, NextTarget)
+            With PreRequest
+                .SearchText = BaseRequest.SearchText
+                .GameVersion = BaseRequest.GameVersion
+                .Tag = BaseRequest.Tag
+                .ModLoaders = BaseRequest.ModLoaders
+                .Sources = BaseRequest.Sources
+            End With
+            If Not PreRequest.CanContinue Then Return
+            Dim PreLoader As LoaderTask(Of ResourceSearcher.SearchRequest, Integer) = ResourceSearcher.PrefetchAsync(PreRequest)
+            RunInNewThread(
+                Sub()
+                    Try
+                        PreLoader.WaitForExit(PreRequest)
+                    Catch ex As Exception
+                        Logger.Warn(ex, "下一页列表预拉取失败")
+                        Return
+                    End Try
+                    PrefetchPageLogos(CurPage + 1)
+                End Sub, "Resource Prefetch Next Page", ThreadPriority.BelowNormal)
+        Catch ex As Exception
+            Logger.Warn(ex, "启动下一页预拉取出错")
+        End Try
+    End Sub
+
+    '把指定页前一半的图标拉进缓存（3 个线程并发，只写缓存文件，不显示）
+    Private Sub PrefetchPageLogos(TargetPage As Integer)
+        Try
+            Dim StartIdx As Integer = TargetPage * PAGE_SIZE
+            Dim EndIdx As Integer = Math.Min(Storage.Results.Count, StartIdx + PAGE_SIZE \ 2) - 1
+            If EndIdx < StartIdx Then Return
+            Dim AllUrls As New List(Of String)
+            Dim NeedUrls As New List(Of String)
+            For i = StartIdx To EndIdx
+                Dim Logo As String = Storage.Results(i).LogoUrl
+                If String.IsNullOrEmpty(Logo) Then Continue For
+                AllUrls.Add(Logo)
+                Dim CachePath As String = ResourceFetchEngine.ImageCachePath(Logo)
+                If Not System.IO.File.Exists(CachePath) Then NeedUrls.Add(Logo)
+            Next
+            ResourceFetchEngine.TouchPageCache(TargetPage, AllUrls)
+            If NeedUrls.Any() Then ResourceFetchEngine.PrefetchImagesToCache(NeedUrls)
+        Catch ex As Exception
+            Logger.Warn(ex, "预拉取下一页图片出错")
+        End Try
     End Sub
 
 #End Region

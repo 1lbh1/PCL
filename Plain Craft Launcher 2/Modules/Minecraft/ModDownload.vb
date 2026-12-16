@@ -1199,6 +1199,10 @@
         Dim Errors As New List(Of Exception)
         For Each Source In Urls
             Try
+                If (Method Is Nothing OrElse Method = HttpMethod.Get) AndAlso Content Is Nothing Then
+                    '列表 / 详情等 JSON 拉取统一走多线程拉取引擎（至少 2 线程，全局上限 20）
+                    Return ResourceFetchEngine.FetchString(Source.Url, 2).DeserializeJson()
+                End If
                 Return NetRequestByClient(Source.Url, Method, Content, ContentType, Timeout:=Source.Timeout * 1000, Encoding:=Encoding.UTF8, RequireJson:=True).DeserializeJson()
             Catch ex As Exception
                 Errors.Add(ex)

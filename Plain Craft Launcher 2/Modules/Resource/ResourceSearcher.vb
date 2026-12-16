@@ -165,9 +165,24 @@ Public Class ResourceSearcher
     Public Shared Function GetLoader(InputDelegate As Func(Of SearchRequest)) As LoaderTask(Of SearchRequest, Integer)
         Return New LoaderTask(Of SearchRequest, Integer)("社区资源获取", AddressOf Run, InputDelegate) With {.ReloadTimeout = 60 * 1000}
     End Function
+    ''' <summary>
+    ''' 后台预拉取后续页面（不触发界面加载状态），与界面共用同一个结果列表。
+    ''' </summary>
+    Public Shared Function PrefetchAsync(Request As SearchRequest) As LoaderTask(Of SearchRequest, Integer)
+        Dim Task As New LoaderTask(Of SearchRequest, Integer)("社区资源预拉取", AddressOf Run, Function() Request)
+        Task.Start()
+        Return Task
+    End Function
+
     Private Shared Sub Run(Task As LoaderTask(Of SearchRequest, Integer))
         Dim Request As SearchRequest = Task.Input
         Dim Storage = Request.Storage '避免其他线程对 Request.Storage 重新进行了赋值
+        SyncLock Storage '防止界面加载与后台预拉取同时修改同一个结果列表
+            RunCore(Task, Request, Storage)
+        End SyncLock
+    End Sub
+
+    Private Shared Sub RunCore(Task As LoaderTask(Of SearchRequest, Integer), Request As SearchRequest, Storage As SearchResult)
 
 #Region "前置检查"
 

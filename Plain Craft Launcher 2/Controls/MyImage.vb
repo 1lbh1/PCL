@@ -124,11 +124,11 @@ Public Class MyImage
         Sub()
             Dim IsLocalFallback As Boolean = Not String.IsNullOrEmpty(FallbackSource) AndAlso Not FallbackSource.StartsWithF("http")
             Try
-                '下载
-                NetDownloadByLoader(
+                '下载（统一走多线程拉取引擎）
+                ResourceFetchEngine.FetchImageToFile(
                     If(FallbackSource IsNot Nothing AndAlso FallbackSource.StartsWithF("http") AndAlso Source <> FallbackSource,
                         {Source, FallbackSource}, {Source}),
-                    TempPath, SimulateBrowserHeaders:=True)
+                    TempPath, 1)
                 ActualSource = TempPath
                 If Not EnableCache Then FileUtils.Delete(TempPath)
             Catch ex As Exception
