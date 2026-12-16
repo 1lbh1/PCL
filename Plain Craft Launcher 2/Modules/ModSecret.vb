@@ -150,10 +150,10 @@ Friend Module ModSecret
 
     ''' <summary>
     ''' 是否已经开始下载更新包（含下载与替换阶段）。
-    ''' 只有进入这一阶段才会拦住新的检查更新，避免同时下载两份更新包。
-    ''' 单纯「检查」阶段不设全局锁：各个入口可以各自检查、也可以连着点。
+    ''' 0 表示空闲，1 表示正在更新。用 Interlocked 原子读写，保证多个入口互斥。
+    ''' 注意不能依赖 RunInUi 的异步回调来设置锁，否则会误判为“另一个入口正在下载”。
     ''' </summary>
-    Friend UpdatingNow As Boolean = False
+    Friend UpdatingNow As Integer = 0
 
     ''' <summary>
     ''' 更新过程中把触发更新的按钮临时设为不可用：鼠标变禁止符号、按钮变淡，点了只提示正在更新。
@@ -174,7 +174,7 @@ Friend Module ModSecret
 
     Friend Sub UpdateCheckByButton(Optional Sender As Object = Nothing)
         '只有「正在下载更新包」才拦截；单纯检查更新允许各入口各自执行、连续点击
-        If UpdatingNow Then
+        If Threading.Volatile.Read(UpdatingNow) <> 0 Then
             Hint("正在下载更新包，请稍候……", HintType.Red)
             Return
         End If
@@ -211,14 +211,7 @@ Friend Module ModSecret
                     If MyMsgBox(Tip, "发现新版本", "立即更新", "以后再说") <> 1 Then Return
 
                     '从这里开始才算真正下载更新包，此时才上全局锁，防止多个入口同时下载
-                    Dim StartDownload As Boolean = False
-                    RunInUi(
-                        Sub()
-                            If UpdatingNow Then Return
-                            UpdatingNow = True
-                            StartDownload = True
-                        End Sub)
-                    If Not StartDownload Then
+                    If Threading.Interlocked.CompareExchange(UpdatingNow, 1, 0) <> 0 Then
                         MyMsgBox("另一个入口已经在下载更新包了，请稍候。", "检查更新")
                         Return
                     End If
@@ -247,7 +240,7 @@ Friend Module ModSecret
                     PackageName = IO.Path.GetFileNameWithoutExtension(PackageName) & "-" & Date.Now.ToString("MMddHHmmss") & ".exe"
                     Dim PackagePath As String = UpdateFolder & PackageName
 
-                    '下载更新包：走启动器自己的多线程下载引擎，进度显示在右下角的任务管理里
+                    '下载更新包：与 MC 下载一样走加载器任务，进度显示在右下角的任务管理里
                     Hint("正在下载更新，进度可以在右下角的任务管理中查看")
                     Dim UpdateFiles As New List(Of NetFile) From {New NetFile(Info.Url, PackagePath, New FileChecker)}
                     Dim UpdateDownloader As New LoaderDownload("下载 PCL 更新包", UpdateFiles)
@@ -261,6 +254,16 @@ Friend Module ModSecret
                             FrmMain.BtnExtraDownload.Ribble()
                         End Sub)
                     UpdateLoader.WaitForExit()
+
+                    '任务被取消（点了任务卡片右上角的 ×）：删掉下了一半的更新包，绝不运行、不替换
+                    If UpdateLoader.State <> LoadState.Finished Then
+                        Logger.Info("PCL 更新包下载已取消，不执行更新")
+                        Try
+                            IO.Directory.Delete(UpdateFolder, True)
+                        Catch
+                        End Try
+                        Return
+                    End If
 
                     '校验哈希，防止下载不完整或被中途替换
                     Dim Actual As String
@@ -316,7 +319,7 @@ Friend Module ModSecret
                     Logger.Error(ex, "检查更新失败")
                     MyMsgBox("检查更新失败：" & ex.Message, "检查更新", IsWarn:=True)
                 Finally
-                    If LockedByMe Then RunInUi(Sub() UpdatingNow = False)
+                    If LockedByMe Then Threading.Interlocked.Exchange(UpdatingNow, 0)
                     SetUpdateBusy(BusyElement, False)
                 End Try
             End Sub, "UpdateCheck")
