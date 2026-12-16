@@ -1,4 +1,5 @@
-﻿Imports System.Diagnostics
+﻿Imports System.Security.Principal
+Imports System.Diagnostics
 Imports System.IO
 Imports System.Net.Http
 Imports System.Runtime.InteropServices
@@ -72,226 +73,256 @@ Public Class PageOtherTest
 
 #Region "百宝箱：今日人品"
 
-    Private Shared ReadOnly JrrpRandom As New Random()
+    Private Sub BtnLuck_Click() Handles BtnLuck.Click
+        Jrrp()
+    End Sub
 
+    '以下百宝箱功能照搬原版 PCL 实现（仅去掉红色按钮部分）
     Public Shared Sub Jrrp()
-        Dim score As Integer = JrrpRandom.Next(0, 101)
-        Dim comment As String
-        Select Case True
-            Case score = 100 : comment = "满分！你今天适合去买彩票，不过记得把奖金分我一半。"
-            Case score >= 90 : comment = "人品爆棚，今天的更新一次过，红石一次跑通。"
-            Case score >= 75 : comment = "状态不错，开个新存档大概率不会遇到苦力怕贴脸。"
-            Case score >= 60 : comment = "平平无奇的一天，挖矿记得带火把。"
-            Case score >= 40 : comment = "有点悬，建议今天别开困难模式。"
-            Case score >= 20 : comment = "运气欠佳，最好别乱删存档，也别乱装模组。"
-            Case score >= 1 : comment = "今天出门记得带伞，进游戏前记得存档。"
-            Case Else : comment = "0 分。建议今天只挂机，不动手。"
-        End Select
-        RunInUi(Sub() MyMsgBox($"今日人品：{score} 分" & vbCrLf & vbCrLf & comment, "今日人品"))
+        Dim Raw = CInt(Math.Round(Math.Abs((CDbl(($"asdfgbn{Date.Now.DayOfYear}12#3$45{Date.Now.Year}IUY").GetStableHashCode()) / 3 +
+                                            CDbl(($"QWERTY{Identify}0*8&6{Date.Now.Day}kjhg").GetStableHashCode()) / 3) / 527) Mod 1001))
+        Dim Value = If(Raw < 970, CInt(Math.Round(Raw / 969 * 99)), 100)
+        Dim Comment As String
+        If Value = 100 Then
+            Comment = "！100！100！！！！！" & If(ThemeUnlock(13, ShowDoubleHint:=False), vbCrLf & "隐藏主题 欧皇彩 已解锁！", "")
+        ElseIf Value >= 98 Then
+            Comment = "！差点就到 100 了呢……"
+        ElseIf Value >= 90 Then
+            Comment = "！好评如潮！"
+        ElseIf Value >= 65 Then
+            Comment = "！今天运气不错呢！"
+        ElseIf Value > 50 Then
+            Comment = "！还行啦，还行啦。"
+        ElseIf Value = 50 Then
+            Comment = "！五五开……"
+        ElseIf Value >= 40 Then
+            Comment = "！勉强还行吧……？"
+        ElseIf Value >= 20 Then
+            Comment = "！呜……"
+        ElseIf Value >= 11 Then
+            Comment = "？！不会吧……"
+        ElseIf Value >= 1 Then
+            Comment = "……（是百分制哦）"
+        Else
+            Comment = "？！"
+            If MyMsgBox("在查看结果前，请先同意以下附加使用条款：" & vbCrLf & vbCrLf &
+                        "1. 我知晓并了解 PCL 的今日人品功能完全没有出 Bug。" & vbCrLf &
+                        "2. PCL 不对使用本软件所间接造成的一切财产损失（如砸电脑等）等负责。",
+                        "今日人品 - 附加使用条款", "同意并查看结果", "再见", IsWarn:=True) = 2 Then Return
+        End If
+
+        RunInUi(Sub()
+                    MyMsgBox(If(FrmMain.IsSystemTimeChanged, "在这个时候，你的人品值会是：", "你今天的人品值是：") & Value & Comment,
+                             If(FrmMain.IsSystemTimeChanged, "今日人品? - ", "今日人品 - ") & Date.Now.ToString("yyyy'/'M'/'d"),
+                             "我知道了", IsWarn:=Value < 20)
+                End Sub)
     End Sub
 
 #End Region
 
 #Region "百宝箱：内存优化"
 
-    '参照 PCL 原版思路：先把自身能释放的释放掉，再逐个压缩其它进程的工作集，
-    '把物理内存尽量腾出来（这样启动游戏时才有真正意义上“更多可用内存”）。
-    <DllImport("psapi.dll")>
-    Private Shared Function EmptyWorkingSet(hProcess As IntPtr) As Boolean
-    End Function
+    Private Shared IsMemoryOptimizeRunning As Boolean = False
 
-    <DllImport("kernel32.dll", SetLastError:=True)>
-    Private Shared Function OpenProcess(dwDesiredAccess As Integer, bInheritHandle As Boolean, dwProcessId As Integer) As IntPtr
-    End Function
-
-    <DllImport("kernel32.dll", SetLastError:=True)>
-    Private Shared Function CloseHandle(hObject As IntPtr) As Boolean
-    End Function
-
-    <DllImport("advapi32.dll", SetLastError:=True)>
-    Private Shared Function OpenProcessToken(hProcess As IntPtr, desiredAccess As Integer, ByRef tokenHandle As IntPtr) As Boolean
-    End Function
-
-    <DllImport("advapi32.dll", SetLastError:=True, CharSet:=CharSet.Unicode)>
-    Private Shared Function LookupPrivilegeValue(lpSystemName As String, lpName As String, ByRef luid As LUID) As Boolean
-    End Function
-
-    <DllImport("advapi32.dll", SetLastError:=True)>
-    Private Shared Function AdjustTokenPrivileges(tokenHandle As IntPtr, disableAllPrivileges As Boolean,
-                                                  ByRef newState As TOKEN_PRIVILEGES, bufferLength As Integer,
-                                                  ByRef previousState As TOKEN_PRIVILEGES, ByRef returnLength As Integer) As Boolean
-    End Function
-
-    <StructLayout(LayoutKind.Sequential)>
-    Private Structure LUID
-        Public LowPart As Integer
-        Public HighPart As Integer
-    End Structure
-
-    <StructLayout(LayoutKind.Sequential)>
-    Private Structure LUID_AND_ATTRIBUTES
-        Public Luid As LUID
-        Public Attributes As Integer
-    End Structure
-
-    <StructLayout(LayoutKind.Sequential)>
-    Private Structure TOKEN_PRIVILEGES
-        Public PrivilegeCount As Integer
-        Public Privileges As LUID_AND_ATTRIBUTES
-    End Structure
-
-    ''' <summary>不需要管理员也能尝试提权，失败就算了。</summary>
-    Private Shared Sub TryEnablePrivilege(Name As String)
-        Dim Token As IntPtr = IntPtr.Zero
-        Try
-            'TOKEN_ADJUST_PRIVILEGES(0x20) | TOKEN_QUERY(0x8)
-            If Not OpenProcessToken(Process.GetCurrentProcess().Handle, &H28, Token) Then Return
-            Dim Id As New LUID
-            If Not LookupPrivilegeValue(Nothing, Name, Id) Then Return
-            Dim State As New TOKEN_PRIVILEGES With {.PrivilegeCount = 1}
-            State.Privileges.Luid = Id
-            State.Privileges.Attributes = 2 'SE_PRIVILEGE_ENABLED
-            Dim Previous As New TOKEN_PRIVILEGES
-            Dim Returned As Integer = 0
-            AdjustTokenPrivileges(Token, False, State, 0, Previous, Returned)
-        Catch ex As Exception
-            Logger.Warn(ex, $"提权失败：{Name}")
-        Finally
-            If Token <> IntPtr.Zero Then CloseHandle(Token)
-        End Try
+    Private Sub BtnMemory_Click() Handles BtnMemory.Click
+        RunInThread(Sub() MemoryOptimize(True))
     End Sub
 
+    '照搬原版 PCL 百宝箱：内存优化
     Public Shared Sub MemoryOptimize(ShowHint As Boolean)
-        Dim freed As Long = MemoryOptimizeInternal(ShowHint)
-        If ShowHint Then
-            Hint("内存优化完成，可用内存增加 " & Math.Round(freed / 1024 / 1024, 1) & " MB", HintType.Green)
+        If IsMemoryOptimizeRunning Then
+            If ShowHint Then Hint("内存优化尚未结束，请稍等！")
+            Return
+        End If
+        IsMemoryOptimizeRunning = True
+
+        Dim Value As Long
+        If WindowsUtils.HasAdminRole() Then
+            Dim OldMemory = CDec(My.Computer.Info.AvailablePhysicalMemory)
+            Try
+                MemoryOptimizeInternal(ShowHint)
+            Catch ex As Exception
+                Logger.Warn(ex, "内存优化失败", If(ShowHint, LogBehavior.Toast, LogBehavior.ToastIfDebug))
+                Return
+            Finally
+                IsMemoryOptimizeRunning = False
+            End Try
+            Value = CLng(CDec(My.Computer.Info.AvailablePhysicalMemory) - OldMemory)
+        Else
+            Logger.Info("没有管理员权限，将以命令行方式进行内存优化")
+            Try
+                Value = CLng(RunAsAdmin("--memory")) * 1024L
+            Catch ex As Exception
+                Logger.Warn(ex, "命令行形式内存优化失败")
+                If ShowHint Then Hint($"获取管理员权限失败，请尝试右键 PCL，选择 {vbLQ}以管理员身份运行{vbRQ}！", HintType.Red)
+                Return
+            Finally
+                IsMemoryOptimizeRunning = False
+            End Try
+            If Value < 0 Then Return
+        End If
+
+        Dim LeftMemory = StringUtils.FormatByteSize(CLng(My.Computer.Info.AvailablePhysicalMemory))
+        Logger.Info($"内存优化完成，可用内存改变量：{StringUtils.FormatByteSize(Value)}，大致剩余内存：{LeftMemory}")
+        If Value > 0 Then
+            If ShowHint Then Hint($"内存优化完成，可用内存增加了 {StringUtils.FormatByteSize(CLng(Math.Round(Value * 0.8)))}，目前剩余内存 {LeftMemory}！", HintType.Green)
+        ElseIf ShowHint Then
+            Hint($"内存优化完成，已经优化到了最佳状态，目前剩余内存 {LeftMemory}！")
         End If
     End Sub
 
-    ''' <summary>
-    ''' 内存优化：整理自身 + 逐个压缩其它进程工作集，返回可用物理内存的增加量（字节）。
-    ''' </summary>
-    Public Shared Function MemoryOptimizeInternal(ShowHint As Boolean) As Long
-        Dim AvailableBefore As Long = CLng(My.Computer.Info.AvailablePhysicalMemory)
-        Dim Self As Process = Process.GetCurrentProcess()
+    Public Shared Sub MemoryOptimizeInternal(ShowHint As Boolean)
+        If Not WindowsUtils.HasAdminRole() Then
+            Throw New Exception("内存优化功能需要管理员权限！" & vbCrLf &
+                                "如果需要自动以管理员身份启动 PCL，可以右键 PCL，打开 属性 → 兼容性 → 以管理员身份运行此程序。")
+        End If
 
-        '1. 先把自己能吐的吐掉
-        Try
-            GC.Collect()
-            GC.WaitForPendingFinalizers()
-            GC.Collect()
-            EmptyWorkingSet(Self.Handle)
-        Catch ex As Exception
-            Logger.Warn(ex, "整理自身内存失败")
-        End Try
+        Logger.Info("获取内存优化权限")
+        Using Identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query Or TokenAccessLevels.AdjustPrivileges)
+            Dim NewState As New PrivilegeToken With {.PrivilegeCount = 1, .Luid = 0, .Attributes = 2}
+            Dim SystemName As String = Nothing
+            Dim PrivilegeName As String = "SeProfileSingleProcessPrivilege"
+            Dim PreviousState = IntPtr.Zero
+            Dim ReturnLength = 0
+            If Not LookupPrivilegeValue(SystemName, PrivilegeName, NewState.Luid) OrElse
+               Not AdjustTokenPrivileges(Identity.Token, False, NewState, Marshal.SizeOf(NewState), PreviousState, ReturnLength) OrElse
+               Marshal.GetLastWin32Error() <> 0 Then
+                Throw New Exception($"获取内存优化权限失败（错误代码：{Marshal.GetLastWin32Error()}）")
+            End If
+        End Using
 
-        '2. 压缩其它进程
-        TryEnablePrivilege("SeProfileSingleProcessPrivilege")
-        TryEnablePrivilege("SeDebugPrivilege")
-        Dim SuccessCount As Integer = 0
-        Dim SkipCount As Integer = 0
-        Dim SelfId As Integer = Self.Id
-        Dim ProtectedNames As String() = {"system", "idle", "registry", "memory compression", "csrss", "wininit",
-                                          "services", "lsass", "smss", "svchost", "dwm", "audiodg",
-                                          "java", "javaw"}
-        For Each Item As Process In Process.GetProcesses()
-            Try
-                Dim Id As Integer = Item.Id
-                If Id <= 4 OrElse Id = SelfId Then Continue For
-                If ProtectedNames.Contains(Item.ProcessName.ToLower()) Then Continue For
-                Dim Handle As IntPtr = OpenProcess(&H400 Or &H100, False, Id) 'PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA
-                If Handle = IntPtr.Zero Then
-                    SkipCount += 1
-                Else
-                    Try
-                        If EmptyWorkingSet(Handle) Then SuccessCount += 1 Else SkipCount += 1
-                    Finally
-                        CloseHandle(Handle)
-                    End Try
-                End If
-            Catch
-                SkipCount += 1
-            Finally
-                Item.Dispose()
-            End Try
+        If ShowHint Then Hint("正在进行内存优化……")
+        For TypeId = 2 To 4
+            Logger.Info($"内存优化操作 {TypeId} 开始")
+            Dim Handle = GCHandle.Alloc(TypeId, GCHandleType.Pinned)
+            Dim Result = CInt(NtSetSystemInformation(80, Handle.AddrOfPinnedObject(), Marshal.SizeOf(TypeId)))
+            Handle.Free()
+            If Result <> 0 Then Throw New Exception($"内存优化操作 {TypeId} 失败（错误代码：{Result}）")
         Next
+    End Sub
 
-        Thread.Sleep(150) '给系统一点时间把内存还回可用列表
-        Dim AvailableAfter As Long = CLng(My.Computer.Info.AvailablePhysicalMemory)
-        Dim Freed As Long = Math.Max(0L, AvailableAfter - AvailableBefore)
-        Logger.Info($"内存优化：压缩了 {SuccessCount} 个进程，跳过 {SkipCount} 个，可用内存增加 {Math.Round(Freed / 1024 / 1024, 1)} MB")
-        Return Freed
+    <StructLayout(LayoutKind.Sequential, Pack:=4)>
+    Private Structure PrivilegeToken
+        Public PrivilegeCount As Integer
+        Public Luid As Long
+        Public Attributes As Integer
+    End Structure
+
+    <DllImport("ntdll.dll", CharSet:=CharSet.Ansi, ExactSpelling:=True, SetLastError:=True)>
+    Private Shared Function NtSetSystemInformation(SystemInformationClass As Integer, SystemInformation As IntPtr, SystemInformationLength As Integer) As UInteger
+    End Function
+
+    <DllImport("advapi32.dll", CharSet:=CharSet.Ansi, EntryPoint:="LookupPrivilegeValueA", ExactSpelling:=True, SetLastError:=True)>
+    Private Shared Function LookupPrivilegeValue(<MarshalAs(UnmanagedType.VBByRefStr)> ByRef lpSystemName As String,
+                                                 <MarshalAs(UnmanagedType.VBByRefStr)> ByRef lpName As String,
+                                                 ByRef lpLuid As Long) As Boolean
+    End Function
+
+    <DllImport("advapi32.dll", CharSet:=CharSet.Ansi, ExactSpelling:=True, SetLastError:=True)>
+    Private Shared Function AdjustTokenPrivileges(TokenHandle As IntPtr, DisableAllPrivileges As Boolean,
+                                                  ByRef NewState As PrivilegeToken, BufferLength As Integer,
+                                                  ByRef PreviousState As IntPtr, ByRef ReturnLength As Integer) As Boolean
     End Function
 
 #End Region
 
 #Region "百宝箱：清理游戏垃圾"
 
-    Public Shared Sub RubbishClear()
-        Dim res = RubbishClearInternal()
-        Hint("清理完成，删除了 " & res.Item1 & " 个文件，释放约 " & Math.Round(res.Item2 / 1024 / 1024, 1) & " MB 空间", HintType.Green)
-    End Sub
-
-    ''' <summary>清理 PCL 临时目录中 24 小时之前的临时与缓存文件，返回 (文件数, 字节数)。</summary>
-    Public Shared Function RubbishClearInternal() As Tuple(Of Integer, Long)
-        Dim count As Integer = 0
-        Dim freed As Long = 0
-        Try
-            If Directory.Exists(PathTemp) Then
-                For Each file In New DirectoryInfo(PathTemp).EnumerateFiles("*", SearchOption.AllDirectories)
-                    Try
-                        If (Now - file.LastWriteTime).TotalHours < 24 Then Continue For
-                        Dim size As Long = file.Length
-                        file.Delete()
-                        freed += size
-                        count += 1
-                    Catch
-                        '被占用的文件跳过
-                    End Try
-                Next
-            End If
-        Catch ex As Exception
-            Logger.Warn(ex, "清理游戏垃圾失败")
-        End Try
-        Return New Tuple(Of Integer, Long)(count, freed)
-    End Function
-
-#End Region
-
-#Region "百宝箱：按钮绑定"
-
-    Private Sub BtnLuck_Click() Handles BtnLuck.Click
-        Jrrp()
-    End Sub
-
-    Private Sub BtnMemory_Click() Handles BtnMemory.Click
-        If Not BtnMemory.IsEnabled Then Return
-        Hint("正在执行内存优化，请稍候…")
-        BtnMemory.IsEnabled = False
-        RunInNewThread(
-            Sub()
-                Dim freed As Long = MemoryOptimizeInternal(False)
-                RunInUi(
-                    Sub()
-                        BtnMemory.IsEnabled = True
-                        Hint("内存优化完成，共释放 " & Math.Round(freed / 1024 / 1024, 1) & " MB 内存", HintType.Green)
-                    End Sub)
-            End Sub, "百宝箱内存优化")
-    End Sub
-
     Private Sub BtnRubbish_Click() Handles BtnRubbish.Click
-        If Not BtnRubbish.IsEnabled Then Return
-        Hint("正在清理游戏垃圾，请稍候…")
-        BtnRubbish.IsEnabled = False
-        RunInNewThread(
-            Sub()
-                Dim res = RubbishClearInternal()
-                RunInUi(
-                    Sub()
-                        BtnRubbish.IsEnabled = True
-                        Hint("清理完成，删除 " & res.Item1 & " 个文件，释放 " & Math.Round(res.Item2 / 1024 / 1024, 1) & " MB 空间", HintType.Green)
-                    End Sub)
-            End Sub, "百宝箱清理垃圾")
+        RubbishClear()
+    End Sub
+
+    '照搬原版 PCL 百宝箱：清理游戏垃圾
+    Public Shared Sub RubbishClear()
+        RunInUi(Sub()
+                    If FrmOtherTest IsNot Nothing AndAlso FrmOtherTest.BtnRubbish IsNot Nothing AndAlso FrmOtherTest.BtnRubbish.IsLoaded Then
+                        FrmOtherTest.BtnRubbish.IsEnabled = False
+                    End If
+                End Sub)
+        RunInNewThread(Sub()
+                           Try
+                               If ModWatcher.HasRunningMinecraft OrElse McLaunchLoader.State = LoadState.Loading Then
+                                   Hint("请先关闭所有运行中的游戏！")
+                                   Return
+                               End If
+                               If HasDownloadingTask() Then
+                                   Hint("请在所有下载任务完成后再来清理吧！")
+                                   Return
+                               End If
+
+                               If Not McFolderList.Any Then McFolderListLoader.Start()
+                               If PathTemp = Path.GetTempPath() & "PCL\" Then
+                                   If Settings.Get(Of Integer)("HintClearRubbish") <= 2 Then
+                                       If MyMsgBox("即将清理游戏日志、错误报告、缓存等文件。" & vbCrLf &
+                                                   "虽然应该没人往这些地方放重要文件，但还是问一下，是否确认继续？" & vbCrLf & vbCrLf &
+                                                   "在完成清理后，需要重启 PCL。", "清理确认", "确定", "取消") = 2 Then Return
+                                       Settings.Set("HintClearRubbish", Settings.Get(Of Integer)("HintClearRubbish") + 1)
+                                   End If
+                               Else
+                                   If MyMsgBox("即将清理游戏日志、错误报告、缓存等文件。" & vbCrLf & vbCrLf &
+                                               "你已将缓存文件夹手动修改为：" & PathTemp & vbCrLf &
+                                               "清理过程中，将删除该文件夹中的所有内容，且无法恢复。请确认其中没有除了 PCL 缓存以外的重要文件！" & vbCrLf & vbCrLf &
+                                               "在完成清理后，需要重启 PCL。", "清理确认", "确定", "取消") = 2 Then Return
+                               End If
+
+                               Dim Folders As New List(Of String)
+                               If Not McFolderList.Any Then McFolderListLoader.WaitForExit()
+                               For Each Folder In McFolderList
+                                   Folders.Add(Folder.Location)
+                                   If Directory.Exists(Folder.Location & "versions") Then
+                                       Folders.AddRange(Directory.GetDirectories(Folder.Location & "versions"))
+                                   End If
+                               Next
+
+                               Dim DeleteFolder As Action(Of String) =
+                                   Sub(DirPath As String)
+                                       Try
+                                           If Directory.Exists(DirPath) Then Directory.Delete(DirPath, True)
+                                       Catch ex As Exception
+                                           Logger.Warn(ex, $"清理文件夹失败（{DirPath}）")
+                                       End Try
+                                   End Sub
+
+                               For Each Folder In Folders
+                                   DeleteFolder(Path.Combine(Folder, ".mixin.out"))
+                                   DeleteFolder(Path.Combine(Folder, "crash-reports"))
+                                   DeleteFolder(Path.Combine(Folder, "debug"))
+                                   DeleteFolder(Path.Combine(Folder, "logs"))
+                                   If Directory.Exists(Folder) Then
+                                       For Each FilePath In Directory.GetFiles(Folder)
+                                           Dim Name = Path.GetFileName(FilePath)
+                                           If Name.StartsWith("hs_err_pid") OrElse Name.EndsWith(".log") OrElse Name = "WailaErrorOutput.txt" Then
+                                               Try
+                                                   System.IO.File.Delete(FilePath)
+                                               Catch ex As Exception
+                                                   Logger.Warn(ex, $"清理文件失败（{FilePath}）")
+                                               End Try
+                                           End If
+                                       Next
+                                       For Each SubFolder In Directory.GetDirectories(Folder)
+                                           Dim Name = Path.GetFileName(SubFolder)
+                                           If Name = Path.GetFileName(Folder) & "-natives" OrElse Name = "natives-windows-x86_64" Then
+                                               DeleteFolder(SubFolder)
+                                           End If
+                                       Next
+                                   End If
+                               Next
+
+                               DeleteFolder(PathTemp)
+                               DeleteFolder(OsDrive & "ProgramData\PCL\")
+                               MyMsgBox("垃圾已经清理好啦！", "清理完成", "重启 PCL", HighLight:=True, ForceWait:=True)
+                               StartProcess(New ProcessStartInfo(PathExe, "--wait"))
+                               FormMain.EndProgramForce()
+                           Catch ex As Exception
+                               Logger.Error(ex, "清理垃圾失败", LogBehavior.Toast)
+                           Finally
+                               RunInUiWait(Sub()
+                                               If FrmOtherTest IsNot Nothing AndAlso FrmOtherTest.BtnRubbish IsNot Nothing AndAlso FrmOtherTest.BtnRubbish.IsLoaded Then
+                                                   FrmOtherTest.BtnRubbish.IsEnabled = True
+                                               End If
+                                           End Sub)
+                           End Try
+                       End Sub, "Rubbish Clear")
     End Sub
 
 #End Region
