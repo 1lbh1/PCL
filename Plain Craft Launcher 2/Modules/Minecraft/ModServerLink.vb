@@ -15,6 +15,7 @@ Public Module ModServerLink
         Public Loader As String = "原版"
         Public LoaderVersion As String = ""
         Public Mods As New List(Of String)
+        Public OnlineMode As Integer = -1 ' 正版验证：-1 未知，0 关闭（离线可进），1 开启（online-mode=true）
     End Class
 
     ''' <summary>
@@ -186,6 +187,7 @@ Public Module ModServerLink
         End If
 
         Dim Result As New ServerLinkInfo With {.Address = Address.Trim()}
+        Dim ProtocolHint As Integer = 0
         Using Client As New Net.Sockets.TcpClient()
             Dim Ar As IAsyncResult = Client.BeginConnect(TargetHost, TargetPort, Nothing, Nothing)
             If Not Ar.AsyncWaitHandle.WaitOne(7000) Then
@@ -226,6 +228,8 @@ Public Module ModServerLink
             If O("version") Is Nothing Then Throw New Exception("服务器返回里没有版本信息，可能没开机或者地址不对")
 
             Result.VersionName = If(O("version")("name"), New JValue("")).ToString
+            ProtocolHint = 0
+            Integer.TryParse(If(O("version")("protocol"), New JValue(0)).ToString, ProtocolHint)
             If O("players") IsNot Nothing Then
                 Result.Online = Val(If(O("players")("online"), New JValue(0)).ToString)
                 Result.MaxPlayers = Val(If(O("players")("max"), New JValue(0)).ToString)
@@ -260,7 +264,107 @@ Public Module ModServerLink
                 If Result.Loader = "原版" AndAlso If(ModInfo("type"), New JValue("")).ToString = "FML" Then Result.Loader = "Forge"
             End If
         End Using
+        '登录握手试探正版验证：失败不影响状态解析
+        Try
+            Result.OnlineMode = ServerLinkLoginProbe(Address, ProtocolHint)
+        Catch ex As Exception
+            Logger.Info($"正版验证试探失败：{ex.Message}")
+        End Try
         Return Result
+    End Function
+
+    ''' <summary>
+    ''' 登录握手试探：用随机假名连一下服务端，看它要不要加密，从而判断正版验证是否开启。
+    ''' 返回 -1 未知、0 关闭（离线可进）、1 开启（online-mode=true）。
+    ''' </summary>
+    Public Function ServerLinkLoginProbe(Address As String, ProtocolHint As Integer) As Integer
+        Dim Parts As String() = SplitAddress(Address)
+        Dim Host As String = Parts(0)
+        Dim Port As Integer = CInt(Parts(1))
+        Dim ExplicitPort As Boolean = Parts(2) = "1"
+        If Host = "" Then Return -1
+
+        Dim TargetHost As String = Host
+        Dim TargetPort As Integer = Port
+        If Not ExplicitPort Then
+            Try
+                Dim Srv As String() = DnsSrvLookup("_minecraft._tcp." & Host)
+                If Srv IsNot Nothing AndAlso Srv(0) <> "" Then
+                    TargetHost = Srv(0)
+                    TargetPort = CInt(Srv(1))
+                End If
+            Catch ex As Exception
+            End Try
+        End If
+
+        Dim Candidates As New List(Of Integer)
+        If ProtocolHint > 0 Then Candidates.Add(ProtocolHint)
+        For Each P As Integer In New Integer() {777, 769, 767, 47}
+            If Not Candidates.Contains(P) Then Candidates.Add(P)
+        Next
+
+        Dim Offline As Boolean = False
+        For Each Protocol As Integer In Candidates
+            Dim State As Integer = LoginProbeOnce(TargetHost, TargetPort, Host, Protocol)
+            If State = 1 Then Return 1
+            If State = 0 Then Offline = True
+        Next
+        If Offline Then Return 0
+        Return -1
+    End Function
+
+    ''' <summary>
+    ''' 单个协议号的登录试探。返回 1=要求加密（正版验证开）、0=进入登录流程（离线可进）、-1=没探出来。
+    ''' </summary>
+    Private Function LoginProbeOnce(TargetHost As String, TargetPort As Integer, HostForHandshake As String, Protocol As Integer) As Integer
+        Try
+            Using Client As New Net.Sockets.TcpClient()
+                Dim Ar As IAsyncResult = Client.BeginConnect(TargetHost, TargetPort, Nothing, Nothing)
+                If Not Ar.AsyncWaitHandle.WaitOne(4000) Then Return -1
+                Try
+                    Client.EndConnect(Ar)
+                Catch ex As Exception
+                    Return -1
+                End Try
+                Client.ReceiveTimeout = 4000
+                Client.SendTimeout = 4000
+                Dim Stream As Net.Sockets.NetworkStream = Client.GetStream()
+
+                '握手：下一状态 2（登录）
+                Dim Handshake As New List(Of Byte)
+                Handshake.AddRange(VarIntBytes(0))
+                Handshake.AddRange(VarIntBytes(Protocol))
+                Handshake.AddRange(NetStringBytes(HostForHandshake))
+                Handshake.Add(CByte((TargetPort >> 8) And &HFF))
+                Handshake.Add(CByte(TargetPort And &HFF))
+                Handshake.AddRange(VarIntBytes(2))
+                WritePacket(Stream, Handshake)
+
+                '登录开始：随机假名 + 16 字节空 UUID
+                Dim FakeName As String = "Probe" & (Environment.TickCount Mod 1000).ToString("000")
+                Dim Login As New List(Of Byte)
+                Login.AddRange(VarIntBytes(0))
+                Login.AddRange(NetStringBytes(FakeName))
+                For i As Integer = 1 To 16
+                    Login.Add(0)
+                Next
+                WritePacket(Stream, Login)
+
+                '读第一个响应包：0x01 要求加密 / 0x03 设置压缩（已接受登录）/ 0x00 被踢出
+                Dim PacketId As Integer
+                Try
+                    ReadVarInt(Stream) '包长度
+                    PacketId = ReadVarInt(Stream)
+                Catch ex As Exception
+                    Return -1
+                End Try
+                If PacketId = 1 Then Return 1
+                If PacketId = 3 OrElse PacketId = 2 Then Return 0
+                Return -1
+            End Using
+        Catch ex As Exception
+            Return -1
+        End Try
     End Function
 
     Private Function MotdText(Token As JToken) As String

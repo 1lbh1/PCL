@@ -189,6 +189,13 @@
             Tip &= $"加载器：{Info.Loader}{If(Info.LoaderVersion = "", "", " " & Info.LoaderVersion)}{vbCrLf}"
         End If
         Tip &= $"玩家：{Info.Online}/{Info.MaxPlayers}"
+        If Info.OnlineMode = 1 Then
+            Tip &= vbCrLf & "正版验证：开启（必须正版账号才能进）"
+        ElseIf Info.OnlineMode = 0 Then
+            Tip &= vbCrLf & "正版验证：关闭（离线账号也能进）"
+        Else
+            Tip &= vbCrLf & "正版验证：没探出来（服务器可能没开或拒绝了试连）"
+        End If
         If Info.Motd <> "" Then Tip &= vbCrLf & $"MOTD：{Info.Motd}"
         If Info.Mods.Count > 0 Then
             Tip &= vbCrLf & $"服务端公开了 {Info.Mods.Count} 个模组"
