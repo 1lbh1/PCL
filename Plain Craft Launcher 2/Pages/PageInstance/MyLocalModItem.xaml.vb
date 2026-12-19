@@ -377,7 +377,9 @@ Public Class MyLocalModItem
             LabTitle.SetResourceReference(TextBlock.ForegroundProperty, If(Entry.IsEnabled, "ColorBrush1", "ColorBrushGray4"))
         End If
         '主 Logo
-        If Entry.Project IsNot Nothing Then
+        If ModLogoCache.DisplayLogo(Entry, PathLogo) Then
+            '已交给长期缓存：命中直接显示 ModLogoCache 文件夹里的本地图片，没命中先显示占位图并后台下载
+        ElseIf Entry.Project IsNot Nothing Then
             Entry.Project.ApplyLogoToMyImage(PathLogo)
         Else
             PathLogo.Source = PathImage & "Icons/NoIcon.png"

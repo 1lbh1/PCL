@@ -83,6 +83,9 @@ Public Module LocalResourceLoaders
             '排序
             ModList = ModList.OrderBy(Function(m) m.File.Name).ToList
 
+            '清理模组图片长期缓存：本地已经删掉的模组对应图片会被移除，并更新索引
+            ModLogoCache.SyncWithLocalMods(ModList)
+
             '回设
             If Loader.IsCanceled Then Return
             Loader.Output = ModList

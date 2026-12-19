@@ -173,6 +173,11 @@ Public Class LocalResourceFile
         If Json.ContainsKey("UpdateFile") Then UpdateFile = ResourceVersion.FromCacheJson(Json("UpdateFile"))
     End Sub
 
+    ''' <summary>手动触发信息更新事件，让界面刷新（例如模组图片缓存下载完成后）。</summary>
+    Public Sub NotifyUpdate()
+        RaiseEvent OnUpdate(Me)
+    End Sub
+
     ''' <summary>
     ''' 该文件是否可以更新。
     ''' </summary>

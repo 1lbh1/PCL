@@ -224,6 +224,7 @@
     <Compile Include="Modules\Resource\ResourceFetchEngine.vb" />
     <Compile Include="Modules\Minecraft\ModJava.vb" />
     <Compile Include="Modules\Resource\LocalResourceLoaders.vb" />
+    <Compile Include="Modules\Resource\ModLogoCache.vb" />
     <Compile Include="Modules\Minecraft\ModModpack.vb" />
     <Compile Include="Modules\ThirdParty\DragHelper.vb" />
     <Compile Include="My Project\Resources.Designer.vb">
