@@ -13,6 +13,8 @@ Public Class PageOtherStore
 
     Private IsLoaded As Boolean = False
     Private SelectedFile As String = Nothing
+    ''' <summary>当前选中的自定义标签（逗号分隔），来自「自定义标签」弹窗。</summary>
+    Private CustomTags As String = ""
 
     ''' <summary>预设标签，点一下就能选，不用手打。</summary>
     Private Shared ReadOnly PresetTags As String() = {"优化", "辅助", "科技", "冒险", "装饰", "生存", "建筑", "工具", "整合", "材质", "光影", "趣味"}
@@ -100,6 +102,8 @@ Public Class PageOtherStore
             ComboLoader.Items.Add(New MyComboBoxItem With {.Content = Text})
         Next
         ComboLoader.SelectedIndex = 0
+        '支持库只有模组才有，资源包 / 数据包 / 光影 / 整合包（zip 类）都没有
+        PanLib.Visibility = If(RadioMod.Checked, Visibility.Visible, Visibility.Collapsed)
     End Sub
 
     Private Sub RadioCategory_Check(sender As Object, e As RouteEventArgs) Handles RadioMod.Check, RadioPack.Check, RadioData.Check, RadioResource.Check, RadioShader.Check
@@ -116,6 +120,69 @@ Public Class PageOtherStore
 
     Private Sub RadioAgree_Check(sender As Object, e As RouteEventArgs)
         If RadioAgree.Checked Then RadioChinese.Checked = False
+    End Sub
+
+    ''' <summary>
+    ''' 把字节数换成好读的大小：不到 1 MB 就按 KB 显示，不会再出现 0 MB。
+    ''' </summary>
+    Private Shared Function FormatSize(Bytes As Long) As String
+        If Bytes < 0 Then Bytes = 0
+        Dim Value As Double = Bytes
+        Dim Units As String() = {"B", "KB", "MB", "GB", "TB"}
+        Dim Index As Integer = 0
+        Do While Value >= 1024 AndAlso Index < Units.Length - 1
+            Value /= 1024
+            Index += 1
+        Loop
+        Return $"{Value.ToString(If(Index = 0, "0", "0.##"))} {Units(Index)}"
+    End Function
+
+    ''' <summary>读取本机保存的自定义标签（以前用过的，下次打开弹窗还能接着选）。</summary>
+    Private Shared Function LoadSavedCustomTags() As List(Of String)
+        Dim Result As New List(Of String)
+        Try
+            Dim Raw As String = Settings.Get(Of String)("StoreCustomTags")
+            If Not String.IsNullOrEmpty(Raw) Then
+                For Each Part As String In Raw.Split(New Char() {","c, "，"c, "、"c}, StringSplitOptions.RemoveEmptyEntries)
+                    Dim T As String = Part.Trim()
+                    If T <> "" AndAlso Not Result.Contains(T) Then Result.Add(T)
+                Next
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "读取自定义标签失败")
+        End Try
+        Return Result
+    End Function
+
+    ''' <summary>把自定义标签保存到本机设置，下次上传可以直接复用。</summary>
+    Private Shared Sub SaveCustomTags(Tags As IEnumerable(Of String))
+        Try
+            Dim List As New List(Of String)
+            For Each Item As String In Tags
+                Dim T As String = Item.Trim()
+                If T <> "" AndAlso Not List.Contains(T) Then List.Add(T)
+            Next
+            Settings.Set("StoreCustomTags", String.Join(",", List))
+        Catch ex As Exception
+            Logger.Warn(ex, "保存自定义标签失败")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 点「自定义标签」：弹出 PCL 内部弹窗，勾以前用过的标签或输入新的，选完自动记到本机。
+    ''' </summary>
+    Private Sub BtnCustomTags_Click(sender As Object, e As MouseButtonEventArgs) Handles BtnCustomTags.Click
+        Dim Result As String = MyMsgBoxTagSelect(String.Join(",", LoadSavedCustomTags()))
+        If Result Is Nothing Then Return
+        CustomTags = Result
+        Dim All As New List(Of String)
+        All.AddRange(LoadSavedCustomTags())
+        For Each Part As String In Result.Split(New Char() {","c, "，"c, "、"c}, StringSplitOptions.RemoveEmptyEntries)
+            Dim T As String = Part.Trim()
+            If T <> "" AndAlso Not All.Contains(T) Then All.Add(T)
+        Next
+        SaveCustomTags(All)
+        LabCustomTags.Text = If(CustomTags = "", "未选择自定义标签", "已选自定义标签：" & CustomTags)
     End Sub
 
     ''' <summary>
@@ -314,7 +381,7 @@ Public Class PageOtherStore
                             Dim Deps As String = If(It.Meta("deps")?.ToString, "")
                             If Not String.IsNullOrWhiteSpace(Deps) Then Extra &= $"　·　需要 {Deps}"
                         End If
-                        It.Display = $"👤 {Author}　·　{Name}　·　{CategoryName(Folder)}　·　{Math.Round(It.FileSize / 1024 / 1024, 1)} MB{Extra}"
+                        It.Display = $"👤 {Author}　·　{Name}　·　{CategoryName(Folder)}　·　{FormatSize(It.FileSize)}{Extra}"
                         Items.Add(It)
                     Next
                 Catch ex As Exception
@@ -337,16 +404,27 @@ Public Class PageOtherStore
                             }
                             Grid.SetColumn(Block, 0)
                             Row.Children.Add(Block)
+                            '每个资源都有「下载」；有信息文件的再加一个「安装」
+                            Dim Btns As New StackPanel With {.Orientation = Orientation.Horizontal, .VerticalAlignment = VerticalAlignment.Center}
+                            Dim BtnDown As New MyButton With {
+                                .Text = "下载",
+                                .Padding = New Thickness(13, 3, 13, 3),
+                                .VerticalAlignment = VerticalAlignment.Center
+                            }
+                            AddHandler BtnDown.Click, Sub(sender As Object, args As Object) DownloadItem(It)
+                            Btns.Children.Add(BtnDown)
                             If It.Meta IsNot Nothing Then
                                 Dim Btn As New MyButton With {
                                     .Text = "安装",
                                     .Padding = New Thickness(13, 3, 13, 3),
+                                    .Margin = New Thickness(8, 0, 0, 0),
                                     .VerticalAlignment = VerticalAlignment.Center
                                 }
                                 AddHandler Btn.Click, Sub(sender As Object, args As Object) InstallItem(It)
-                                Grid.SetColumn(Btn, 1)
-                                Row.Children.Add(Btn)
+                                Btns.Children.Add(Btn)
                             End If
+                            Grid.SetColumn(Btns, 1)
+                            Row.Children.Add(Btns)
                             PanList.Children.Add(Row)
                         Next
                     End Sub)
@@ -369,6 +447,32 @@ Public Class PageOtherStore
             Return Nothing
         End Try
     End Function
+
+    ''' <summary>
+    ''' 下载资源到本机的「下载\PCL资源中心」文件夹，所有分类共用这一套下载逻辑。
+    ''' </summary>
+    Private Sub DownloadItem(It As StoreItem)
+        LabLog.Text = $"正在下载 {It.FileName}……"
+        RunInNewThread(Sub()
+                           Try
+                               Dim Dir As String = IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "PCL资源中心")
+                               If Not IO.Directory.Exists(Dir) Then IO.Directory.CreateDirectory(Dir)
+                               Dim Dest As String = IO.Path.Combine(Dir, It.FileName)
+                               Dim Url As String = $"https://raw.githubusercontent.com/{StoreRepo}/{StoreBranch}/{It.Folder}/{Uri.EscapeDataString(It.FileName)}"
+                               Using Wc As New Net.WebClient()
+                                   Wc.Headers.Add("User-Agent", "PCL-Store")
+                                   Wc.DownloadFile(Url, Dest)
+                               End Using
+                               RunInUi(Sub()
+                                           LabLog.Text = $"已下载到：{Dest}"
+                                           Hint($"下载完成：{It.FileName}", HintType.Green)
+                                       End Sub)
+                           Catch ex As Exception
+                               Logger.Warn(ex, $"下载资源失败：{It.FileName}")
+                               RunInUi(Sub() LabLog.Text = "下载失败：" & ex.Message)
+                           End Try
+                       End Sub, "StoreDownload")
+    End Sub
 
     ''' <summary>
     ''' 安装资源：本机有对应版本就直接装进去，没有就问要不要自动下载一个。
@@ -592,7 +696,7 @@ Public Class PageOtherStore
             If Dlg.ShowDialog() = True Then
                 SelectedFile = Dlg.FileName
                 Dim Info As New FileInfo(SelectedFile)
-                LabFile.Text = $"已选择：{Info.Name}（{Math.Round(Info.Length / 1024 / 1024, 1)} MB）"
+                LabFile.Text = $"已选择：{Info.Name}（{FormatSize(Info.Length)}）"
             End If
         Catch ex As Exception
             Logger.Error(ex, "选择上传文件失败")
@@ -620,7 +724,7 @@ Public Class PageOtherStore
         SaveAuthor(AuthorName)
 
         '标签必须至少选一个
-        Dim Tags As String = CollectChips(PanTags, TextTags.Text)
+        Dim Tags As String = CollectChips(PanTags, CustomTags)
         If Tags = "" Then
             Hint("至少选一个标签，方便别人找到这个作品", HintType.Red)
             Return
@@ -643,8 +747,9 @@ Public Class PageOtherStore
             Hint("模组和整合包要选一个加载器", HintType.Red)
             Return
         End If
-        '依赖字段已移除，旧资源里的 deps 仍能正常显示
+        '支持库：只有模组才有，其它分类（zip 类）一律不记录
         Dim Deps As String = ""
+        If Folder = "mods" Then Deps = TextLib.Text.Trim().Replace("，", ",")
 
         '中文支持二选一，必须选一个；没有汉化的要明确同意由资源中心补充
         If Not RadioChinese.Checked AndAlso Not RadioAgree.Checked Then
@@ -691,6 +796,8 @@ Public Class PageOtherStore
                     If Sha IsNot Nothing Then Body("sha") = Sha
                     Request("PUT", $"https://api.github.com/repos/{StoreRepo}/contents/{TargetPath}", Body.ToString())
                     '同时写一份信息文件，安装时靠它判断要装到哪个 MC 版本上
+                    '注意：这段在后台线程里跑，只能用提前取好的 RawDesc，不能碰 UI 控件
+                    Dim MetaError As String = Nothing
                     Try
                         Dim MetaPath As String = $"{Folder}/{fileName}.info.json"
                         Dim MetaSha As String = Nothing
@@ -702,11 +809,12 @@ Public Class PageOtherStore
                         End Try
                         Dim Meta As New JObject From {
                             {"name", Name},
-                            {"desc", TextDesc.Text.Trim()},
+                            {"desc", RawDesc},
                             {"tags", Tags},
                             {"mc", McVer},
                             {"loader", Loader},
                             {"deps", Deps},
+                            {"libs", If(Folder = "mods", Deps, "")},
                             {"author", AuthorName},
                             {"authorId", AuthorId},
                             {"category", Folder},
@@ -721,10 +829,15 @@ Public Class PageOtherStore
                         If MetaSha IsNot Nothing Then MetaBody("sha") = MetaSha
                         Request("PUT", $"https://api.github.com/repos/{StoreRepo}/contents/{MetaPath}", MetaBody.ToString())
                     Catch ex As Exception
+                        MetaError = ex.Message
                         Logger.Warn(ex, "上传资源信息文件失败")
                     End Try
                     RunInUi(Sub()
-                                LabLog.Text = $"上传成功：{fileName}" & vbCrLf & "已经出现在下方列表里了。"
+                                If MetaError = Nothing Then
+                                    LabLog.Text = $"上传成功：{fileName}" & vbCrLf & "已经出现在下方列表里了。"
+                                Else
+                                    LabLog.Text = $"上传成功：{fileName}" & vbCrLf & $"但资源信息没传上去（{MetaError}），列表里会显示成「未知来源」。"
+                                End If
                                 Hint("上传完成", HintType.Green)
                             End Sub)
                     RefreshList()
@@ -783,7 +896,7 @@ Public Class PageOtherStore
 
         SelectedFile = FilePath
         Dim Info As New FileInfo(FilePath)
-        LabFile.Text = $"已选择：{Info.Name}（{Math.Round(Info.Length / 1024 / 1024, 1)} MB）"
+        LabFile.Text = $"已选择：{Info.Name}（{FormatSize(Info.Length)}）"
         If TextName.Text.Trim = "" Then TextName.Text = Path.GetFileNameWithoutExtension(FilePath)
         Hint($"已把 {Info.Name} 当作要上传的{Category}，填好信息后点「上传」", HintType.Green)
         Return True

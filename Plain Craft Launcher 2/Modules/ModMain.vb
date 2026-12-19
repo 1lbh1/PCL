@@ -213,6 +213,7 @@ EndHint:
         [Select]
         Input
         Login
+        TagSelect
     End Enum
 
     ''' <summary>
@@ -324,6 +325,24 @@ EndHint:
     End Function
 
     ''' <summary>
+    ''' 显示自定义标签弹窗：SavedTags 为以前保存过的标签（逗号分隔），返回勾选 + 新输入的标签串；点取消返回 Nothing。
+    ''' </summary>
+    Public Function MyMsgBoxTagSelect(Optional SavedTags As String = "", Optional Title As String = "自定义标签", Optional Button1 As String = "确定", Optional Button2 As String = "取消") As String
+        Dim Converter As New MyMsgBoxConverter With {.Type = MyMsgBoxType.TagSelect, .Button1 = Button1, .Button2 = Button2, .Content = If(SavedTags, ""), .Title = Title}
+        WaitingMyMsgBox.Enqueue(Converter)
+        Try
+            If FrmMain IsNot Nothing Then FrmMain.DragStop()
+            If RunInUi() Then MyMsgBoxTick()
+            ComponentDispatcher.PushModal()
+            Dispatcher.PushFrame(Converter.WaitFrame)
+        Finally
+            ComponentDispatcher.PopModal()
+        End Try
+        Logger.Info($"标签弹框返回：{If(Converter.Result, "null")}")
+        Return Converter.Result
+    End Function
+
+    ''' <summary>
     ''' 等待显示的弹窗。
     ''' </summary>
     Public WaitingMyMsgBox As New ConcurrentQueue(Of MyMsgBoxConverter)
@@ -346,6 +365,8 @@ EndHint:
                         FrmMain.PanMsg.Children.Add(New MyMsgText(TargetMsgBox))
                     Case MyMsgBoxType.Login
                         FrmMain.PanMsg.Children.Add(New MyMsgLogin(TargetMsgBox))
+                    Case MyMsgBoxType.TagSelect
+                        FrmMain.PanMsg.Children.Add(New MyMsgTagSelect(TargetMsgBox))
                 End Select
             Else
                 '没有弹窗，没有等待的弹窗
