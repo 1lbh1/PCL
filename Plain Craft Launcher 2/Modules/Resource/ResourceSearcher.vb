@@ -55,6 +55,10 @@ Public Class ResourceSearcher
         ''' 允许的来源。
         ''' </summary>
         Public Sources As ResourcePlatforms = ResourcePlatforms.Any
+        ''' <summary>
+        ''' 是否为后台预拉取（不是用户当前正在看的页面）。预拉取永远给前台页面让路。
+        ''' </summary>
+        Public IsPrefetch As Boolean = False
         Public Sub New(Type As ResourceTypes, Storage As SearchResult, TargetResultCount As Integer)
             Me.Type = Type
             Me.Storage = Storage
@@ -169,25 +173,54 @@ Public Class ResourceSearcher
     ''' 后台预拉取后续页面（不触发界面加载状态），与界面共用同一个结果列表。
     ''' </summary>
     Public Shared Function PrefetchAsync(Request As SearchRequest) As LoaderTask(Of SearchRequest, Integer)
+        Request.IsPrefetch = True
         Dim Task As New LoaderTask(Of SearchRequest, Integer)("社区资源预拉取", AddressOf Run, Function() Request)
         Task.Start()
         Return Task
     End Function
 
+    ''' <summary>正在进行的后台预拉取任务：用户翻页或重新搜索时让路给它。</summary>
+    Private Shared ForegroundLoading As Integer = 0
+    ''' <summary>正在等结果列表锁的前台加载数量，预拉取看到它大于 0 就尽快收手。</summary>
+    Private Shared ForegroundWaiting As Integer = 0
+    Private Shared ReadOnly PrefetchGate As New ManualResetEventSlim(True)
+
     Private Shared Sub Run(Task As LoaderTask(Of SearchRequest, Integer))
         Dim Request As SearchRequest = Task.Input
         Dim Storage = Request.Storage '避免其他线程对 Request.Storage 重新进行了赋值
-        SyncLock Storage '防止界面加载与后台预拉取同时修改同一个结果列表
-            RunCore(Task, Request, Storage)
-        End SyncLock
+        Dim IsPrefetch As Boolean = Request.IsPrefetch
+        If IsPrefetch Then
+            '后台预拉取：只要有前台（当前显示的页面）在加载就在门口等着，绝不抢在前台前面
+            PrefetchGate.Wait()
+        Else
+            '前台加载：拿到最高优先级，正在跑的预拉取会尽快让路
+            Interlocked.Increment(ForegroundLoading)
+            PrefetchGate.Reset()
+            Interlocked.Increment(ForegroundWaiting)
+        End If
+        Try
+            SyncLock Storage '防止界面加载与后台预拉取同时修改同一个结果列表
+                RunCore(Task, Request, Storage)
+            End SyncLock
+        Finally
+            If Not IsPrefetch Then
+                Interlocked.Decrement(ForegroundWaiting)
+                If Interlocked.Decrement(ForegroundLoading) <= 0 Then PrefetchGate.Set()
+            End If
+        End Try
     End Sub
 
     Private Shared Sub RunCore(Task As LoaderTask(Of SearchRequest, Integer), Request As SearchRequest, Storage As SearchResult)
+        Dim IsPrefetch As Boolean = Request.IsPrefetch
 
 #Region "前置检查"
 
         If Storage.Results.Count >= Request.TargetResultCount Then
             Logger.Info($"已有 {Storage.Results.Count} 个结果，多于所需的 {Request.TargetResultCount} 个结果，结束处理")
+            Return
+        ElseIf IsPrefetch AndAlso Volatile.Read(ForegroundWaiting) > 0 Then
+            '后台预拉取：当前显示的页面正在等着加载，先让路
+            Logger.Info("有前台页面在加载，后台预拉取先让路")
             Return
         ElseIf Not Request.CanContinue Then
             If Not Storage.Results.Any() Then
@@ -520,7 +553,7 @@ NextPage:
 
         If RealResults.Count + Storage.Results.Count < Request.TargetResultCount Then
             Logger.Info($"总结果数需求最少 {Request.TargetResultCount} 个，仅获得了 {RealResults.Count + Storage.Results.Count} 个")
-            If Request.CanContinue AndAlso Not Errors.Any Then '如果有某个源失败则不再重试，这时候重试可能导致无限循环
+            If Request.CanContinue AndAlso Not Errors.Any AndAlso Not (IsPrefetch AndAlso Volatile.Read(ForegroundWaiting) > 0) Then '如果有某个源失败则不再重试，这时候重试可能导致无限循环
                 Logger.Info("将继续尝试加载下一页")
                 GoTo NextPage
             Else

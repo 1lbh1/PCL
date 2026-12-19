@@ -28,9 +28,11 @@
                         <local:MyButton x:Name="BtnCustomTags" Text="自定义标签…" Width="120" />
                         <TextBlock x:Name="LabCustomTags" Text="未选择自定义标签" Margin="10,0,0,0" FontSize="12" Foreground="{DynamicResource ColorBrush2}" VerticalAlignment="Center" TextWrapping="Wrap" />
                     </StackPanel>
-                    <TextBlock Text="支持的 MC 版本（单选）" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
-                    <TextBlock x:Name="LabVerHint" Text="正在获取游戏版本列表……" FontSize="12" Foreground="{DynamicResource ColorBrush2}" Margin="0,0,0,4" />
-                    <local:MyComboBox x:Name="ComboMcVer" Height="32" ToolTip="只能选真实存在的游戏版本，不能手填。" />
+                    <StackPanel x:Name="PanMcVer">
+                        <TextBlock Text="支持的 MC 版本（单选）" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
+                        <TextBlock x:Name="LabVerHint" Text="把鼠标移到版本选择框上会自动获取游戏版本列表……" FontSize="12" Foreground="{DynamicResource ColorBrush2}" Margin="0,0,0,4" />
+                        <local:MyComboBox x:Name="ComboMcVer" Height="32" ToolTip="只能选真实存在的游戏版本，不能手填。" />
+                    </StackPanel>
                     <TextBlock Text="加载器" Margin="0,12,0,6" FontSize="12.5" Foreground="{DynamicResource ColorBrush2}" />
                     <local:MyComboBox x:Name="ComboLoader" Height="32" />
                     <StackPanel x:Name="PanLib" Visibility="Collapsed">

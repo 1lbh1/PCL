@@ -28,7 +28,6 @@ Public Class PageOtherStore
         BuildChips(PanTags, PresetTags)
         LoadAuthor()
         UpdateLoaderOptions()
-        LoadVersionList()
         CheckConnection()
     End Sub
 
@@ -45,27 +44,41 @@ Public Class PageOtherStore
         Next
     End Sub
 
+    Private VersionListLoading As Boolean = False
+    Private VersionListDone As Boolean = False
+
+    ''' <summary>鼠标移到版本选择区域（还没点）就开始后台获取版本列表；移开也不会清空。</summary>
+    Private Sub PanMcVer_MouseEnter(sender As Object, e As MouseEventArgs) Handles PanMcVer.MouseEnter
+        LoadVersionList()
+    End Sub
+
+    ''' <summary>停在上面并点击：没在加载就立刻开始获取。</summary>
+    Private Sub PanMcVer_MouseDown(sender As Object, e As MouseButtonEventArgs) Handles PanMcVer.PreviewMouseLeftButtonDown
+        LoadVersionList()
+    End Sub
+
     ''' <summary>
     ''' 拉取官方游戏版本列表，塞进下拉框（和设置里的「默认版本隔离」同一个控件）。
+    ''' 用 4 个线程一起拉，最多也是 4 个线程。
     ''' </summary>
     Private Sub LoadVersionList()
+        If VersionListLoading OrElse VersionListDone Then Return
+        VersionListLoading = True
+        LabVerHint.Text = "正在获取游戏版本列表……（4 线程）"
         RunInNewThread(
             Sub()
                 Dim Versions As New List(Of String)
                 For Each Url As String In {"https://launchermeta.mojang.com/mc/game/version_manifest_v2.json",
                                            "https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json"}
                     Try
-                        Using Client As New System.Net.WebClient()
-                            Client.Headers.Add("User-Agent", "PCL-Rev")
-                            Client.Encoding = Text.Encoding.UTF8
-                            Dim O As JObject = JObject.Parse(Client.DownloadString(Url))
-                            For Each Token As JToken In O("versions")
-                                If String.Equals(Token("type")?.ToString, "release", StringComparison.OrdinalIgnoreCase) Then
-                                    Dim V As String = Token("id")?.ToString
-                                    If Not String.IsNullOrWhiteSpace(V) AndAlso Not Versions.Contains(V) Then Versions.Add(V)
-                                End If
-                            Next
-                        End Using
+                        Dim Raw As String = ResourceFetchEngine.FetchString(Url, 4, 4)
+                        Dim O As JObject = JObject.Parse(Raw)
+                        For Each Token As JToken In O("versions")
+                            If String.Equals(Token("type")?.ToString, "release", StringComparison.OrdinalIgnoreCase) Then
+                                Dim V As String = Token("id")?.ToString
+                                If Not String.IsNullOrWhiteSpace(V) AndAlso Not Versions.Contains(V) Then Versions.Add(V)
+                            End If
+                        Next
                         If Versions.Count > 0 Then Exit For
                     Catch ex As Exception
                         Logger.Warn(ex, $"获取游戏版本列表失败：{Url}")
@@ -73,13 +86,15 @@ Public Class PageOtherStore
                 Next
                 RunInUi(
                     Sub()
+                        VersionListLoading = False
                         ComboMcVer.Items.Clear()
                         For Each Version As String In Versions
                             ComboMcVer.Items.Add(New MyComboBoxItem With {.Content = Version})
                         Next
                         If Versions.Count = 0 Then
-                            LabVerHint.Text = "没能获取到版本列表，检查网络后重新进入这一页"
+                            LabVerHint.Text = "没能获取到版本列表，把鼠标移上来或点一下重试"
                         Else
+                            VersionListDone = True
                             LabVerHint.Text = $"已读取 {Versions.Count} 个正式版，点开下拉选择"
                             ComboMcVer.SelectedIndex = 0
                         End If

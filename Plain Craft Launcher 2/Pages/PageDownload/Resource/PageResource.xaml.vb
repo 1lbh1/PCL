@@ -219,6 +219,7 @@ Public Class PageResource
     End Sub
     Private Sub ChangePage(NewPage As Integer)
         CardPages.IsEnabled = False
+        CancelPrefetch() '当前显示的页面最优先，后台预拉取先让路
         Page = NewPage
         FrmMain.BackToTop()
         Logger.Info($"{TypeName}：切换到第 {Page + 1} 页")
@@ -234,6 +235,7 @@ Public Class PageResource
 
     '搜索按钮
     Private Sub StartNewSearch() Handles BtnSearchRun.Click
+        CancelPrefetch()
         Page = 0
         If Loader.ShouldStart(LoaderInput()) Then Storage = New ResourceSearcher.SearchResult '避免连续搜索两次导致 ProjectStorage 引用丢失（#1311）
         Loader.Start()
@@ -273,9 +275,22 @@ Public Class PageResource
 
 #Region "下一页预拉取"
 
+    ''' <summary>当前正在跑的后台预拉取任务；用户翻页 / 重新搜索时要取消它，让当前显示的页面优先加载。</summary>
+    Private ActivePrefetch As LoaderTask(Of ResourceSearcher.SearchRequest, Integer) = Nothing
+
+    ''' <summary>取消正在进行的后台预拉取，让当前显示的页面马上拿到加载机会。</summary>
+    Private Sub CancelPrefetch()
+        Try
+            If ActivePrefetch IsNot Nothing AndAlso ActivePrefetch.State = LoadState.Loading Then ActivePrefetch.Cancel()
+        Catch ex As Exception
+            Logger.Warn(ex, "取消后台预拉取出错")
+        End Try
+    End Sub
+
     '后台预拉取下一页：只拉下一页的前一半列表数据，并把对应图标拉进缓存文件夹（只存不显示）
     Private Sub StartNextPagePrefetch()
         Try
+            CancelPrefetch() '旧的预拉取先停掉，别和新的抢
             Dim CurPage As Integer = Page
             Dim NextStart As Integer = (CurPage + 1) * PAGE_SIZE
             Dim NextTarget As Integer = NextStart + PAGE_SIZE \ 2
@@ -292,6 +307,7 @@ Public Class PageResource
             End With
             If Not PreRequest.CanContinue Then Return
             Dim PreLoader As LoaderTask(Of ResourceSearcher.SearchRequest, Integer) = ResourceSearcher.PrefetchAsync(PreRequest)
+            ActivePrefetch = PreLoader
             RunInNewThread(
                 Sub()
                     Try
@@ -300,6 +316,7 @@ Public Class PageResource
                         Logger.Warn(ex, "下一页列表预拉取失败")
                         Return
                     End Try
+                    If PreLoader.IsCanceled OrElse PreLoader.State <> LoadState.Finished Then Return
                     PrefetchPageLogos(CurPage + 1)
                 End Sub, "Resource Prefetch Next Page", ThreadPriority.BelowNormal)
         Catch ex As Exception
