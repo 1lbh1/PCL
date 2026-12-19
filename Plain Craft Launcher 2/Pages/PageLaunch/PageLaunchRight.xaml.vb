@@ -3,16 +3,24 @@
 Public Class PageLaunchRight
     Implements IRefreshable, IDispatcherUnhandledException
 
+    ''' <summary>本进程是否已经往调试日志里写过启动信息，防止切回主页时重复写一遍。</summary>
+    Private Shared DebugLogHeaderDone As Boolean = False
+
     Private Sub Init() Handles Me.Loaded
         PanBack.ScrollToHome()
         PanLog.Visibility = ModeDebug.ToVisibility
         PanDebugLog.Visibility = ModeDebug.ToVisibility
         If ModeDebug Then
-            McDebugLog($"启动器版本：{VersionDisplay}（{VersionCode}）")
-            McDebugLog($"程序路径：{Process.GetCurrentProcess().MainModule.FileName}")
-            McDebugLog($"数据目录：{Paths.AppDataThenName}")
-            McDebugLog($"系统版本：{Environment.OSVersion.VersionString}，64 位：{Environment.Is64BitProcess}")
-            McDebugLog("调试模式已开启，相关检测信息会记录在这里")
+            If Not DebugLogHeaderDone Then
+                DebugLogHeaderDone = True
+                McDebugLog($"启动器版本：{VersionDisplay}（{VersionCode}）")
+                McDebugLog($"程序路径：{Process.GetCurrentProcess().MainModule.FileName}")
+                McDebugLog($"数据目录：{Paths.AppDataThenName}")
+                McDebugLog($"系统版本：{Environment.OSVersion.VersionString}，64 位：{Environment.Is64BitProcess}")
+                McDebugLog("调试模式已开启，相关检测信息会记录在这里")
+            End If
+            '把主页加载前产生的日志 / 提示补到卡片里
+            SyncDebugLogToUi()
         End If
         '快照版提示
         PanHint.Visibility =

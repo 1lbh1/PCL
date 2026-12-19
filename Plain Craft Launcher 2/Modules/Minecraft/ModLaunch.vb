@@ -84,25 +84,55 @@
     End Sub
 
     ''' <summary>
+    ''' 调试日志卡片的缓冲区：主页还没加载出来时产生的日志和提示先存在这里，等卡片出来一并补上。
+    ''' </summary>
+    Private ReadOnly DebugLogBuffer As New System.Text.StringBuilder()
+    Private ReadOnly DebugLogLock As New Object()
+    Private Const DebugLogMaxLength As Integer = 30000
+
+    ''' <summary>
+    ''' 往主页的「调试日志」卡片追加一行（仅调试模式）。主页还没出来或已经切走时会留在缓冲区里。
+    ''' </summary>
+    Public Sub AppendDebugLog(Text As String)
+        If Not ModeDebug Then Return
+        Try
+            Dim Line As String = $"[{Date.Now:HH':'mm':'ss'.'fff}] {Text}{vbCrLf}"
+            SyncLock DebugLogLock
+                DebugLogBuffer.Append(Line)
+                '避免无限增长
+                If DebugLogBuffer.Length > DebugLogMaxLength Then DebugLogBuffer.Remove(0, DebugLogBuffer.Length - 20000)
+            End SyncLock
+            SyncDebugLogToUi()
+        Catch ex As Exception
+            '程序退出时调度器可能已经关闭，忽略即可
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 把缓冲区里的调试日志同步到主页的「调试日志」卡片。必须在调试模式下调用。
+    ''' </summary>
+    Public Sub SyncDebugLogToUi()
+        If Not ModeDebug Then Return
+        Dim Snapshot As String
+        SyncLock DebugLogLock
+            Snapshot = DebugLogBuffer.ToString()
+        End SyncLock
+        Try
+            RunInUi(Sub()
+                        If FrmLaunchRight Is Nothing OrElse FrmLaunchRight.LabDebugLog Is Nothing Then Return
+                        If FrmLaunchRight.LabDebugLog.Text <> Snapshot Then FrmLaunchRight.LabDebugLog.Text = Snapshot
+                    End Sub)
+        Catch ex As Exception
+            '程序退出时调度器可能已经关闭，忽略即可
+        End Try
+    End Sub
+
+    ''' <summary>
     ''' 记录调试日志。仅在调试模式下显示在主页的“调试日志”卡片中。
     ''' </summary>
     Public Sub McDebugLog(Text As String, Optional Level As LogLevel = LogLevel.Info)
         Text = FilterUserName(FilterAccessToken(Text, "*"), "*")
-        If ModeDebug Then
-            Try
-                RunInUi(
-                Sub()
-                    If FrmLaunchRight Is Nothing OrElse FrmLaunchRight.LabDebugLog Is Nothing Then Return
-                    FrmLaunchRight.LabDebugLog.AppendText($"[{Date.Now:HH':'mm':'ss'.'fff}] {Text}{vbCrLf}")
-                    '避免无限增长
-                    If FrmLaunchRight.LabDebugLog.Text.Length > 30000 Then
-                        FrmLaunchRight.LabDebugLog.Text = FrmLaunchRight.LabDebugLog.Text.Substring(FrmLaunchRight.LabDebugLog.Text.Length - 20000)
-                    End If
-                End Sub)
-            Catch ex As Exception
-                '程序退出时调度器可能已经关闭，忽略即可
-            End Try
-        End If
+        AppendDebugLog(Text)
         Logger.Log("[调试] " & Text, Level)
     End Sub
 

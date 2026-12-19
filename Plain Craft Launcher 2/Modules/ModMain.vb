@@ -132,6 +132,8 @@ Public Module ModMain
                 '结束处理
 EndHint:
                 If CurrentHint.Log Then Logger.Info($"弹出提示：{CurrentHint.Text}")
+                '右下角弹出的提示也要出现在主页的「调试日志」卡片里
+                If ModeDebug Then AppendDebugLog("提示：" & CurrentHint.Text)
             Loop
         Catch ex As Exception
             Logger.Info(ex, "显示弹出提示失败")
