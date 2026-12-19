@@ -78,6 +78,7 @@ Public Class PageLinkMain
         HideRoomPanel()
         '加载器与进程状态
         LinkLoader.Cancel()
+        EmptyPeerTicks = 0
         SyncLock LinkLoader.LockState
             LinkLoader.State = LoadState.Waiting
         End SyncLock
@@ -222,6 +223,7 @@ Public Class PageLinkMain
         '清理变量
         Peers = Nothing
         FailCount = 0
+        EmptyPeerTicks = 0
         '加载器与进程状态
         LinkLoader.Start(IsForceRestart:=True)
         '页面切换会由 Loader 调用 MyPageRight 来触发
@@ -1605,10 +1607,13 @@ ForcedPass:
             Peers = NewPeers
             FailCount = 0
         Catch ex As Exception
-            Logger.Warn(ex, "获取节点信息失败")
             If LinkState = LinkStates.Finished Then
+                Logger.Warn(ex, "获取节点信息失败")
                 FailCount += 1
                 If FailCount >= 4 Then Panic("获取节点信息失败", ex.Message)
+            Else
+                '尚未连接完成时内核实例还在创建，查询失败是正常现象，不刷警告
+                Logger.Info("获取节点信息失败（尚未连接完成）：" & ex.Message.Replace(vbCrLf, " "))
             End If
         End Try
     End Sub
@@ -1622,6 +1627,12 @@ ForcedPass:
     ''' 服务端会返回所有节点中最低的 Ping，客户端会返回服务端的 Ping。
     ''' 0 代表尚不可用。
     ''' </summary>
+    ''' <summary>
+    ''' 网络波动导致节点全部掉线的连续秒数。EasyTier 会自动重连，给宽限时间，不立刻退房。
+    ''' </summary>
+    Private EmptyPeerTicks As Integer = 0
+    Private Const PeerLostGraceTicks As Integer = 10
+
     Private Function GetPeerPing() As Double
         Dim Peer = GetTargetPeer()
         If Peer Is Nothing Then Return 0
@@ -1704,9 +1715,9 @@ ForcedPass:
                 If RoomPanelShown Then Return '房间面板已经显示全部信息，无需继续更新结果卡片
                 'Ping
                 Dim Ping As Double = GetPeerPing()
-                Dim Connecting As Boolean = Ping Mod 500 = 0 OrElse $"{Ping:0.0}" = "1.0" OrElse FailCount > 0
+                Dim Connecting As Boolean = Ping Mod 500 = 0 OrElse $"{Ping:0.0}" = "1.0" OrElse FailCount > 0 OrElse EmptyPeerTicks > 0
                 If Connecting Then
-                    LabFinishPing.Text = "连接优化中"
+                    LabFinishPing.Text = If(EmptyPeerTicks > 0, "重连中", "连接优化中")
                 Else
                     LabFinishPing.Text = If(Ping >= 10, $"{Ping:0} ms", $"{Ping:0.0} ms")
                 End If
@@ -1716,6 +1727,12 @@ ForcedPass:
                 '  提示条
                 '------------------------
                 HintFinish.Visibility = Visibility.Collapsed
+                If EmptyPeerTicks > 0 Then
+                    HintFinish.Text = $"网络波动，正在自动重连……（还剩 {Math.Max(0, PeerLostGraceTicks - EmptyPeerTicks)} 秒）"
+                    HintFinish.Visibility = Visibility.Visible
+                    HintFinish.Theme = MyHint.Themes.Yellow
+                    Return
+                End If
                 If IsServerSide Then Return '服务端没有需要显示的提示
                 If Connecting Then Return '连接稳定过程中不显示提示
                 '中继提示
@@ -1754,16 +1771,21 @@ ForcedPass:
         End If
         '检查核心状态
         CheckCrash()
-        '检查节点状态
-        If Not Peers.Any Then
-            Panic("网络连接已断开", "请检查你的网络环境是否正常。")
+        '检查节点状态（网络波动时 EasyTier 会自动重连，先宽限几秒，不要一断就退房）
+        Dim HasServer As Boolean = IsServerSide OrElse Peers.Any(Function(p) p.Type = Peer.Types.Server)
+        If Not Peers.Any OrElse Not HasServer Then
+            EmptyPeerTicks += 1
+            If EmptyPeerTicks >= PeerLostGraceTicks Then
+                If Not Peers.Any Then
+                    Panic("网络连接已断开", "请检查你的网络环境是否正常。")
+                Else
+                    MyMsgBox("房主已离开房间！", "联机结束")
+                    ChangeState(LinkStates.Waiting)
+                End If
+            End If
             Return
         End If
-        If Not IsServerSide AndAlso Not Peers.Any(Function(p) p.Type = Peer.Types.Server) Then
-            MyMsgBox("房主已离开房间！", "联机结束")
-            ChangeState(LinkStates.Waiting)
-            Return
-        End If
+        EmptyPeerTicks = 0
         '广播联机房间端口
         If Not IsServerSide Then
             Try
