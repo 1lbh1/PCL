@@ -1,4 +1,4 @@
-﻿''' <summary>
+''' <summary>
 ''' 版本设置 → 服务器列表：不用进游戏，直接在启动器里改这个版本的多人游戏列表（servers.dat）。
 ''' </summary>
 Public Class PageInstanceServer
@@ -90,7 +90,7 @@ Public Class PageInstanceServer
                 End If
             Next
             If Not Found Then Items.Add(New KeyValuePair(Of String, String)(Ip, Name))
-            NbtWriteServers(Path, Items)
+            NbtWriteServers(Path, Items, ShouldUseGzipServers(IO.Path.GetDirectoryName(Path) & "\"))
             TextServerIp.Text = ""
             TextServerName.Text = ""
             Reload()
@@ -109,7 +109,7 @@ Public Class PageInstanceServer
             If Path Is Nothing OrElse Not IO.File.Exists(Path) Then Return
             Dim Items As List(Of KeyValuePair(Of String, String)) = NbtReadServers(Path)
             Items.RemoveAll(Function(It) It.Key = Ip)
-            NbtWriteServers(Path, Items)
+            NbtWriteServers(Path, Items, ShouldUseGzipServers(IO.Path.GetDirectoryName(Path) & "\"))
             Reload()
             Hint($"已删除 {Name}", HintType.Blue)
         Catch ex As Exception

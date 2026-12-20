@@ -1,4 +1,4 @@
-﻿''' <summary>
+''' <summary>
 ''' 服务器直连：解析服务器状态、按服务器版本自动装版本、写入多人游戏列表。
 ''' </summary>
 Public Module ModServerLink
@@ -460,17 +460,65 @@ Public Module ModServerLink
             End If
         Next
         If Not Found Then Items.Add(New KeyValuePair(Of String, String)(Ip, Name))
-        NbtWriteServers(Path, Items)
+        ' 保持兼容：旧版游戏（1.20.2 之前）的 servers.dat 是 GZip，1.20.2 起的新版游戏改为未压缩 NBT
+        NbtWriteServers(Path, Items, ShouldUseGzipServers(Folder))
         Return True
+    End Function
+
+    ''' <summary>
+    ''' 判断写入 servers.dat 时是否应使用 GZip 压缩。
+    ''' 1.20.2 之前（releaseTime 早于 2023-09-21）用 GZip；新版及无法识别版本时一律写未压缩 NBT（新版游戏只用 NbtIo.read 读未压缩格式）。
+    ''' </summary>
+    Friend Function ShouldUseGzipServers(Folder As String) As Boolean
+        Try
+            If Folder IsNot Nothing AndAlso IO.Directory.Exists(Folder) Then
+                For Each JsonPath In IO.Directory.EnumerateFiles(Folder, "*.json")
+                    Try
+                        Dim Obj As JObject = JObject.Parse(IO.File.ReadAllText(JsonPath))
+                        Dim Rt As Date
+                        If Date.TryParse(Obj("releaseTime")?.ToString(), Rt) Then
+                            Return Rt < New Date(2023, 9, 21)
+                        End If
+                    Catch
+                    End Try
+                Next
+            End If
+        Catch
+        End Try
+        Return False
     End Function
 
     ' ———— 极简 NBT：只关心 servers 里的 ip / name ————
 
+    ''' <summary>
+    ''' 判断文件是否为 GZip 格式（看开头两个字节 1F 8B）。
+    ''' </summary>
+    Friend Function IsGzipFile(Path As String) As Boolean
+        If Not IO.File.Exists(Path) Then Return False
+        Using Fs As IO.Stream = IO.File.OpenRead(Path)
+            Return IsGzipStream(Fs)
+        End Using
+    End Function
+
+    Private Function IsGzipStream(Fs As IO.Stream) As Boolean
+        If Not Fs.CanSeek OrElse Fs.Length < 2 Then Return False
+        Dim Pos As Long = Fs.Position
+        Dim B0 As Integer = Fs.ReadByte()
+        Dim B1 As Integer = Fs.ReadByte()
+        Fs.Position = Pos
+        Return B0 = &H1F AndAlso B1 = &H8B
+    End Function
+
+    ''' <summary>
+    ''' 读取 servers.dat，同时兼容未压缩（新版游戏写入）和 GZip 压缩（旧版游戏写入）两种格式。
+    ''' </summary>
     Friend Function NbtReadServers(Path As String) As List(Of KeyValuePair(Of String, String))
         Dim Items As New List(Of KeyValuePair(Of String, String))
         Using Fs As IO.Stream = IO.File.OpenRead(Path)
-            Using Gz As New IO.Compression.GZipStream(Fs, IO.Compression.CompressionMode.Decompress)
-                Using Br As New IO.BinaryReader(Gz)
+            Dim Src As IO.Stream = Fs
+            Try
+                If IsGzipStream(Fs) Then Src = New IO.Compression.GZipStream(Fs, IO.Compression.CompressionMode.Decompress)
+                Using Br As New IO.BinaryReader(Src)
                     If Br.ReadByte() <> 10 Then Return Items
                     NbtReadName(Br)
                     While True
@@ -505,7 +553,9 @@ Public Module ModServerLink
                         End If
                     End While
                 End Using
-            End Using
+            Finally
+                If Not ReferenceEquals(Src, Fs) Then Src.Dispose()
+            End Try
         End Using
         Return Items
     End Function
@@ -571,10 +621,12 @@ Public Module ModServerLink
         End Select
     End Sub
 
-    Friend Sub NbtWriteServers(Path As String, Items As List(Of KeyValuePair(Of String, String)))
+    Friend Sub NbtWriteServers(Path As String, Items As List(Of KeyValuePair(Of String, String)), Optional Compressed As Boolean = False)
         Using Fs As IO.Stream = IO.File.Create(Path)
-            Using Gz As New IO.Compression.GZipStream(Fs, IO.Compression.CompressionMode.Compress)
-                Using Bw As New IO.BinaryWriter(Gz)
+            Dim Dst As IO.Stream = Fs
+            Try
+                If Compressed Then Dst = New IO.Compression.GZipStream(Fs, IO.Compression.CompressionMode.Compress)
+                Using Bw As New IO.BinaryWriter(Dst)
                     Bw.Write(CByte(10)) 'ROOT: TAG_Compound
                     NbtWriteName(Bw, "")
                     Bw.Write(CByte(9)) 'TAG_List
@@ -592,7 +644,9 @@ Public Module ModServerLink
                     Next
                     Bw.Write(CByte(0)) '根结束
                 End Using
-            End Using
+            Finally
+                If Not ReferenceEquals(Dst, Fs) Then Dst.Dispose()
+            End Try
         End Using
     End Sub
 
