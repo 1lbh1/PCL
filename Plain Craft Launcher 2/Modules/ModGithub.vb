@@ -10,11 +10,11 @@ Public Module ModGithub
     ''' 内置镜像前缀（直接把完整原始链接拼在后面即可）。
     ''' </summary>
     Private ReadOnly MirrorList As String() = {
-        "https://ghfast.top/",
-        "https://gh-proxy.com/"
+        "https://gh-proxy.com/",
+        "https://ghproxy.net/"
     }
 
-    Private ReadOnly MirrorNames As String() = {"ghfast.top", "gh-proxy.com"}
+    Private ReadOnly MirrorNames As String() = {"gh-proxy.com", "ghproxy.net"}
 
     ''' <summary>
     ''' 用于测速的小文件。

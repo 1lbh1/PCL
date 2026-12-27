@@ -52,8 +52,8 @@
                                           ToolTip="检查更新、下载 GitHub 文件时使用的加速方式。&#xa;“自动”会先测速，挑最快的镜像。">
                             <local:MyComboBoxItem Content="自动选择最快的镜像（推荐）" IsSelected="True" />
                             <local:MyComboBoxItem Content="不使用加速，直连 GitHub" />
-                            <local:MyComboBoxItem Content="ghfast.top" />
                             <local:MyComboBoxItem Content="gh-proxy.com" />
+                            <local:MyComboBoxItem Content="ghproxy.net" />
                         </local:MyComboBox>
                         <StackPanel Grid.Row="10" Grid.Column="1" Orientation="Horizontal" Margin="0,4,0,0">
                             <local:MyButton x:Name="BtnGithubMirrorTest" Padding="13,6" Text="测试各镜像速度" ColorType="Highlight" />

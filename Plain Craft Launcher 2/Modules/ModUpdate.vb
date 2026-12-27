@@ -14,10 +14,11 @@ Public Module ModUpdate
     Friend Const UpdateRepo As String = "1lbh1/PCL-Cloud"
     Private Const ManifestFolder As String = "cloud/"
 
-    '两个更新源：先直连 GitHub 原始文件，不通再走加速镜像
+    '三个更新源：优先走可用加速镜像（直连 GitHub 经常超时），最后尝试直连
     Private ReadOnly Sources As String() = {
-        "https://raw.githubusercontent.com/" & UpdateRepo & "/main/" & ManifestFolder,
-        "https://ghfast.top/https://raw.githubusercontent.com/" & UpdateRepo & "/main/" & ManifestFolder
+        "https://gh-proxy.com/https://raw.githubusercontent.com/" & UpdateRepo & "/main/" & ManifestFolder,
+        "https://ghproxy.net/https://raw.githubusercontent.com/" & UpdateRepo & "/main/" & ManifestFolder,
+        "https://raw.githubusercontent.com/" & UpdateRepo & "/main/" & ManifestFolder
     }
 
     Friend Class UpdateInfo
@@ -139,8 +140,8 @@ Public Module ModUpdate
         Try
             Dim Req As HttpWebRequest = DirectCast(WebRequest.Create(Url), HttpWebRequest)
             Req.UserAgent = $"PCL-Beta/{VersionBaseName}"
-            Req.Timeout = 10000
-            Req.ReadWriteTimeout = 10000
+            Req.Timeout = 6000
+            Req.ReadWriteTimeout = 6000
             Req.Headers.Add("Cache-Control", "no-cache")
             Using Resp As HttpWebResponse = DirectCast(Req.GetResponse(), HttpWebResponse)
                 Using Reader As New IO.StreamReader(Resp.GetResponseStream(), Encoding.UTF8)
@@ -168,7 +169,10 @@ Public Module ModUpdate
             Dim Valid As New List(Of UpdateInfo)
             For Index As Integer = 1 To 3
                 Dim Text As String = TryGetText(Source & "update" & Index & ".json")
-                If Text Is Nothing Then Continue For
+                If Text Is Nothing Then
+                    If Index = 1 Then Exit For '首份清单都拿不到就立刻换下一个源，不再空等
+                    Continue For
+                End If
                 Dim Info As UpdateInfo = Nothing
                 Dim Id As Integer = 0
                 If TryParseManifest(Text, Info, Id) Then Valid.Add(Info)
@@ -191,7 +195,7 @@ Public Module ModUpdate
             Return Picked
         Next
 
-        FailReason = "扫描更新失败：两个更新源都没有取到有效的清单。"
+        FailReason = "扫描更新失败：所有更新源都没有取到有效的清单。"
         Return Nothing
     End Function
 
