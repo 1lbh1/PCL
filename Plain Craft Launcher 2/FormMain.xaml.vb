@@ -1422,7 +1422,9 @@ Public Class FormMain
             Select Case Stack.Page
                 Case PageType.Download
                     If FrmDownloadLeft Is Nothing Then FrmDownloadLeft = New PageDownloadLeft
-                    CType(FrmDownloadLeft.PanItem.Children(SubType), MyListItem).SetChecked(True, True, Stack = PageCurrent)
+                    '下载左侧多了“服务器直连”和分组标题，不能再按控件下标取，改为按 Tag 匹配
+                    Dim TargetItem As MyListItem = FrmDownloadLeft.PanItem.Children.OfType(Of MyListItem)().FirstOrDefault(Function(Item) Val(Item.Tag) = SubType)
+                    If TargetItem IsNot Nothing Then TargetItem.SetChecked(True, True, Stack = PageCurrent)
                 Case PageType.Setup
                     If FrmSetupLeft Is Nothing Then FrmSetupLeft = New PageSetupLeft
                     CType(FrmSetupLeft.PanItem.Children(SubType), MyListItem).SetChecked(True, True, Stack = PageCurrent)
