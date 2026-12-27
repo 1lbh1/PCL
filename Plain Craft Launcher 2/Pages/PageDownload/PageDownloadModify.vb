@@ -449,7 +449,7 @@ Public Class PageDownloadModify
                         If SelectedFabricApi Is Nothing AndAlso LoadFabricApiGetError() Is Nothing Then
                             Dim Versions = DlFabricApiLoader.Output.Where(Function(v) IsFabricApiCompatible(v, VanillaName))
                             SelectedFabricApi = If(Versions.FirstOrDefault(Function(v) v.Version = Version OrElse v.Id = Version OrElse v.Display = Version),
-                                Versions.OrderByDescending(Function(v) v.ReleaseDate).FirstOrDefault())
+                                FabricApiPickVersion(Versions))
                         End If
                         If SelectedFabricApi IsNot Nothing Then AutoSelectedFabricApi = True
                     ElseIf LoadingComponent Is LoadOptiFabric Then

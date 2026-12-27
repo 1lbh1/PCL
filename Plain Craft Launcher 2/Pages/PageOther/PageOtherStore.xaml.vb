@@ -548,8 +548,19 @@ Public Class PageOtherStore
                     Dim DestDir As String = Target.PathIndie & SubFolder
                     If Not IO.Directory.Exists(DestDir) Then IO.Directory.CreateDirectory(DestDir)
                     IO.File.Copy(Tmp, IO.Path.Combine(DestDir, It.FileName), True)
+                    Dim Extra As String = ""
+                    If It.Folder = "mods" AndAlso Loader.IndexOf("Fabric", StringComparison.OrdinalIgnoreCase) >= 0 AndAlso
+                       Not IO.Path.GetFileName(It.FileName).StartsWith("fabric-api", StringComparison.OrdinalIgnoreCase) Then
+                        RunInUi(Sub() LabLog.Text = $"已放入 {It.FileName}，正在自动下载 Fabric API……")
+                        Try
+                            Extra = "，已自动装好 Fabric API " & EnsureFabricApi(Target.Version.Vanilla.ToString, DestDir)
+                        Catch ex As Exception
+                            Logger.Warn(ex, "自动下载 Fabric API 失败")
+                            Extra = "，但 Fabric API 自动下载失败：" & ex.Message
+                        End Try
+                    End If
                     RunInUi(Sub()
-                                LabLog.Text = $"已安装到 {Target.Name}：{It.FileName}，重启游戏后生效。"
+                                LabLog.Text = $"已安装到 {Target.Name}：{It.FileName}{Extra}，重启游戏后生效。"
                                 Hint("安装完成", HintType.Green)
                             End Sub)
                 Catch ex As Exception
@@ -673,8 +684,19 @@ Public Class PageOtherStore
             Wc.DownloadFile($"https://raw.githubusercontent.com/{StoreRepo}/{StoreBranch}/{It.Folder}/{Uri.EscapeDataString(It.FileName)}", Tmp)
         End Using
         IO.File.Copy(Tmp, IO.Path.Combine(DestDir, It.FileName), True)
+        Dim Extra As String = ""
+        If It.Folder = "mods" AndAlso Loader.IndexOf("Fabric", StringComparison.OrdinalIgnoreCase) >= 0 AndAlso
+           Not IO.Path.GetFileName(It.FileName).StartsWith("fabric-api", StringComparison.OrdinalIgnoreCase) Then
+            RunInUi(Sub() LabLog.Text = $"已放入 {It.FileName}，正在自动下载 Fabric API……")
+            Try
+                Extra = "，并自动装好了 Fabric API " & EnsureFabricApi(McVer, DestDir)
+            Catch ex As Exception
+                Logger.Warn(ex, "自动下载 Fabric API 失败")
+                Extra = "，但 Fabric API 自动下载失败：" & ex.Message
+            End Try
+        End If
         RunInUi(Sub()
-                    LabLog.Text = $"已自动装好 {NewName}，并把 {It.FileName} 放进去了。"
+                    LabLog.Text = $"已自动装好 {NewName}，并把 {It.FileName} 放进去了{Extra}。"
                     Hint("已自动下载版本并安装资源", HintType.Green)
                 End Sub)
     End Sub

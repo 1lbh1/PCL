@@ -77,6 +77,7 @@
                             <RowDefinition Height="7" />
                             <RowDefinition Height="28" />
                             <RowDefinition Height="7" />
+                            <RowDefinition Height="28" />
                         </Grid.RowDefinitions>
                         <TextBlock Grid.Row="0" VerticalAlignment="Center" HorizontalAlignment="Left" Text="来源" Margin="0,0,25,0" />
                         <local:MyComboBox x:Name="ComboDownloadMod" Grid.Row="0" Grid.ColumnSpan="2" local:SettingService.Key="ToolDownloadMod" Grid.Column="1">
@@ -99,6 +100,11 @@
                             <local:MyComboBoxItem Content="标题显示译名，详情显示文件名" IsSelected="True" />
                             <local:MyComboBoxItem Content="标题显示文件名，详情显示译名" />
                         </local:MyComboBox>
+                        <TextBlock Grid.Row="6" VerticalAlignment="Center" HorizontalAlignment="Left" Text="Fabric API 版本" Margin="0,0,25,0" />
+                        <local:MyTextBox x:Name="TextFabricApiVersion" Grid.Row="6" Grid.ColumnSpan="2" Grid.Column="1"
+                                         local:SettingService.Key="ToolFabricApiVersion" MaxLength="64"
+                                         HintText="留空 = 最高版本；也可填指定版本，如 0.141.7"
+                                         ToolTip="下载 Fabric 模组时自动把 Fabric API 一起装进对应的 mods 文件夹。&#xa;留空默认选最高版本，也可以填版本号或版本号前缀来锁定某个版本。" />
                     </Grid>
                 </StackPanel>
             </local:MyCard>

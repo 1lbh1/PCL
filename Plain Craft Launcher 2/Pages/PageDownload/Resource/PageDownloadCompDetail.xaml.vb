@@ -521,11 +521,52 @@ GroupDone:
                     Loaders.Add(New LoaderDownload("下载文件", {
                         File.ToNetFile(Target, If(TargetResourceType = ResourceTypes.Any, ResourceVersion.DownloadReason.Dependency, ResourceVersion.DownloadReason.Standalone))
                     }) With {.ProgressWeight = 6, .Block = True})
+                    'Fabric 模组保存到版本的 mods 文件夹时，自动把对应的 Fabric API 一起装好
+                    Dim FabricApiNote As String = ""
+                    Dim TargetDir As String = PathUtils.RemoveLastPart(Target).TrimEnd("\"c)
+                    Dim ModLoadersNeeded As ModLoaders = If(File.ModLoaders <> ModLoaders.None, File.ModLoaders, Project.ModLoaders)
+                    Dim IsFabricMod As Boolean = File.ResourceType = ResourceTypes.Mod AndAlso ModLoadersNeeded.HasFlagF(ModLoaders.Fabric) AndAlso
+                                                 Not File.FileName.StartsWith("fabric-api", StringComparison.OrdinalIgnoreCase)
+                    If IsFabricMod AndAlso String.Equals(IO.Path.GetFileName(TargetDir), "mods", StringComparison.OrdinalIgnoreCase) Then
+                        Dim FabricMcVer As String = Nothing
+                        Try
+                            For Each Inst As McInstance In McInstanceList.Values.SelectMany(Function(l) l)
+                                If Not Inst.IsLoaded Then Inst.Load()
+                                Dim ModsDir As String = (Inst.PathIndie.TrimEnd("\"c) & "\mods").ToLowerInvariant()
+                                If ModsDir = TargetDir.ToLowerInvariant() Then
+                                    FabricMcVer = Inst.Version.Vanilla.ToString
+                                    Exit For
+                                End If
+                            Next
+                        Catch ex As Exception
+                            Logger.Warn(ex, "查找 Fabric API 需要的游戏版本失败")
+                        End Try
+                        If Not String.IsNullOrEmpty(FabricMcVer) Then
+                            Dim DetectedMcVer As String = FabricMcVer
+                            Dim InstallDir As String = TargetDir
+                            Loaders.Add(New LoaderTask(Of Integer, String)("自动安装 Fabric API",
+                                Sub(Task As LoaderTask(Of Integer, String))
+                                    Try
+                                        FabricApiNote = EnsureFabricApi(DetectedMcVer, InstallDir)
+                                        Task.Output = FabricApiNote
+                                    Catch ex As Exception
+                                        Logger.Warn(ex, "自动下载 Fabric API 失败")
+                                        FabricApiNote = ""
+                                        Task.Output = ""
+                                    End Try
+                                End Sub) With {.ProgressWeight = 2})
+                        Else
+                            Logger.Info($"保存位置 {TargetDir} 未匹配到本机版本，跳过自动安装 Fabric API")
+                        End If
+                    End If
                     '启动
                     Dim Loader As New LoaderCombo(Of Integer)(LoaderName, Loaders) With {.OnStateChanged =
                     Sub(MyLoader)
                         LoaderStateChangedHintOnly(MyLoader)
-                        If MyLoader.State = LoadState.Finished AndAlso File.ResourceType = ResourceTypes.ModPack Then OpenExplorer(Target)
+                        If MyLoader.State = LoadState.Finished Then
+                            If FabricApiNote <> "" Then Hint("已自动装好 Fabric API " & FabricApiNote, HintType.Green)
+                            If File.ResourceType = ResourceTypes.ModPack Then OpenExplorer(Target)
+                        End If
                     End Sub}
                     Loader.Start(1)
                     LoaderTaskbarAdd(Loader)

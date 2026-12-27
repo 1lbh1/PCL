@@ -1159,6 +1159,102 @@
         Sub(Task As LoaderTask(Of Integer, List(Of ResourceVersion))) Task.Output = ResourceVersion.FromProjectId("fabric-api", ResourcePlatforms.Modrinth, LoadDependencies:=False))
 
     ''' <summary>
+    ''' 按设置挑选 Fabric API 版本：默认最高（优先最新正式版）；若设置里填了版本号，则优先匹配该版本。
+    ''' </summary>
+    Public Function FabricApiPickVersion(Versions As IEnumerable(Of ResourceVersion), Optional ByRef Note As String = Nothing) As ResourceVersion
+        If Versions Is Nothing Then Return Nothing
+        Dim List = Versions.ToList()
+        If List.Count = 0 Then Return Nothing
+        Dim Desired As String = If(Settings.Get(Of String)("ToolFabricApiVersion"), "").Trim()
+        If Desired <> "" Then
+            Dim Match = List.FirstOrDefault(Function(v) String.Equals(v.Version, Desired, StringComparison.OrdinalIgnoreCase))
+            If Match Is Nothing Then Match = List.FirstOrDefault(Function(v) v.Version IsNot Nothing AndAlso v.Version.StartsWith(Desired, StringComparison.OrdinalIgnoreCase))
+            If Match Is Nothing Then Match = List.FirstOrDefault(Function(v) v.Display IsNot Nothing AndAlso v.Display.IndexOf(Desired, StringComparison.OrdinalIgnoreCase) >= 0)
+            If Match IsNot Nothing Then Return Match
+            Note = $"设置中的版本 {Desired} 不存在，已改用最高版本"
+            Logger.Warn($"Fabric API 设置版本 {Desired} 未找到，改用最高版本")
+        End If
+        Dim Picked = List.Where(Function(v) v.ReleaseType.ToString() = "Release").OrderByDescending(Function(v) v.ReleaseDate).FirstOrDefault()
+        If Picked Is Nothing Then Picked = List.OrderByDescending(Function(v) v.ReleaseDate).FirstOrDefault()
+        Return Picked
+    End Function
+
+    ''' <summary>
+    ''' 确保指定 Minecraft 版本的 mods 目录里装好对应的 Fabric API。
+    ''' 默认下载最高版本，可在设置中通过 ToolFabricApiVersion 指定版本；旧的 Fabric API 会备份到同级 mods_backup 目录。
+    ''' 返回已安装的版本号（带说明），失败时抛出异常。
+    ''' </summary>
+    Public Function EnsureFabricApi(McVer As String, ModsDir As String) As String
+        If String.IsNullOrWhiteSpace(McVer) Then Throw New Exception("未识别到 Minecraft 版本，无法自动下载 Fabric API")
+        ModsDir = IO.Path.GetFullPath(ModsDir)
+        IO.Directory.CreateDirectory(ModsDir)
+        Dim All = ResourceVersion.FromProjectId("fabric-api", ResourcePlatforms.Modrinth, LoadDependencies:=False)
+        Dim Candidates = All.Where(Function(v) PageDownloadInstall.IsFabricApiCompatible(v, McVer) AndAlso v.ModLoaders.HasFlagF(ModLoaders.Fabric)).ToList()
+        If Candidates.Count = 0 Then Throw New Exception($"未找到适配 Minecraft {McVer} 的 Fabric API 版本")
+        Dim PickNote As String = ""
+        Dim Picked = FabricApiPickVersion(Candidates, PickNote)
+        If Picked Is Nothing Then Throw New Exception($"未找到适配 Minecraft {McVer} 的 Fabric API 版本")
+        Dim VersionText As String = If(String.IsNullOrWhiteSpace(Picked.Version), Picked.Display, Picked.Version)
+        Dim FileName As String = Picked.FileName
+        If String.IsNullOrWhiteSpace(FileName) Then FileName = $"fabric-api-{VersionText}.jar"
+        Dim Dest As String = IO.Path.Combine(ModsDir, FileName)
+        If IO.File.Exists(Dest) AndAlso (Picked.Size <= 0 OrElse New IO.FileInfo(Dest).Length = Picked.Size) Then
+            Return VersionText & If(PickNote = "", "", "（" & PickNote & "）")
+        End If
+        Dim Tmp As String = Dest & ".pcltmp"
+        Dim Errors As New List(Of Exception)
+        Dim Downloaded As Boolean = False
+        For Each Url As String In Picked.DownloadUrls
+            Try
+                If IO.File.Exists(Tmp) Then IO.File.Delete(Tmp)
+                Using Wc As New Net.WebClient()
+                    Wc.Headers.Add("User-Agent", "PCL2/" & VersionBaseName)
+                    Wc.DownloadFile(Url, Tmp)
+                End Using
+                If Picked.Size > 0 AndAlso New IO.FileInfo(Tmp).Length <> Picked.Size Then Throw New Exception("文件大小校验失败")
+                If Not String.IsNullOrEmpty(Picked.Hash) Then
+                    Dim ActualHash = CryptographyUtils.ComputeFileHash(Tmp, CryptographyUtils.HashMethod.Sha1)
+                    If Not String.Equals(ActualHash, Picked.Hash, StringComparison.OrdinalIgnoreCase) Then Throw New Exception("SHA1 校验失败")
+                End If
+                Downloaded = True
+                Exit For
+            Catch ex As Exception
+                Errors.Add(ex)
+            End Try
+        Next
+        If Not Downloaded Then
+            If IO.File.Exists(Tmp) Then
+                Try
+                    IO.File.Delete(Tmp)
+                Catch
+                End Try
+            End If
+            Throw New AggregateException($"下载 Fabric API {VersionText} 失败", Errors)
+        End If
+        '备份旧的 Fabric API，避免同时存在多个版本
+        Try
+            Dim ParentDir = IO.Directory.GetParent(ModsDir)?.FullName
+            If Not String.IsNullOrEmpty(ParentDir) Then
+                Dim BackupDir = IO.Path.Combine(ParentDir, "mods_backup")
+                For Each Old In IO.Directory.GetFiles(ModsDir, "fabric-api-*.jar")
+                    If String.Equals(IO.Path.GetFileName(Old), FileName, StringComparison.OrdinalIgnoreCase) Then Continue For
+                    IO.Directory.CreateDirectory(BackupDir)
+                    Dim OldBackup = IO.Path.Combine(BackupDir, IO.Path.GetFileName(Old))
+                    If IO.File.Exists(OldBackup) Then IO.File.Delete(OldBackup)
+                    IO.File.Move(Old, OldBackup)
+                    Logger.Info($"已备份旧 Fabric API：{Old} -> {OldBackup}")
+                Next
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "备份旧 Fabric API 失败")
+        End Try
+        If IO.File.Exists(Dest) Then IO.File.Delete(Dest)
+        IO.File.Move(Tmp, Dest)
+        Logger.Info($"已自动安装 Fabric API {VersionText}：{Dest}")
+        Return VersionText & If(PickNote = "", "", "（" & PickNote & "）")
+    End Function
+
+    ''' <summary>
     ''' OptiFabric 列表，官方源。
     ''' </summary>
     Public DlOptiFabricLoader As New LoaderTask(Of Integer, List(Of ResourceVersion))("OptiFabric List Loader",

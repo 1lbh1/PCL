@@ -1012,10 +1012,13 @@ Public Class PageDownloadInstall
             For Each Version In Versions
                 PanFabricApi.Children.Add(FabricApiDownloadListItem(Version, AddressOf FabricApi_Selected))
             Next
-            '自动选择 Fabric API
+            '自动选择 Fabric API（默认最高，可在设置中指定版本）
             If Not AutoSelectedFabricApi Then
                 AutoSelectedFabricApi = True
-                Dim Item As MyListItem = MyVirtualizingElement.TryInit(PanFabricApi.Children(0))
+                Dim Picked = FabricApiPickVersion(Versions)
+                Dim PickedIndex = If(Picked Is Nothing, 0, Versions.IndexOf(Picked))
+                If PickedIndex < 0 Then PickedIndex = 0
+                Dim Item As MyListItem = MyVirtualizingElement.TryInit(PanFabricApi.Children(PickedIndex))
                 Logger.Info($"已自动选择 Fabric API：{Item.Title}")
                 FabricApi_Selected(Item, Nothing)
             End If
