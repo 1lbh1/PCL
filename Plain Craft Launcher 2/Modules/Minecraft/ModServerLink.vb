@@ -527,7 +527,7 @@ Public Module ModServerLink
                         Dim TagName As String = NbtReadName(Br)
                         If TagType = 9 AndAlso TagName = "servers" Then
                             Dim ElemType As Byte = Br.ReadByte()
-                            Dim Count As Integer = Br.ReadInt32()
+                            Dim Count As Integer = NbtReadInt32BE(Br)
                             For i As Integer = 1 To Count
                                 If ElemType = 10 Then
                                     Dim Ip As String = "", SName As String = ""
@@ -560,44 +560,78 @@ Public Module ModServerLink
         Return Items
     End Function
 
+    'NBT 规定多字节整数一律为大端序（与 Java DataInputStream 一致），
+    '不能直接用 BinaryReader.ReadInt16/ReadInt32（那是小端序，会把长度读反导致越界或解析错位）
+    Private Function NbtReadUInt16BE(Br As IO.BinaryReader) As Integer
+        Dim B0 As Integer = Br.ReadByte()
+        Dim B1 As Integer = Br.ReadByte()
+        If B0 < 0 OrElse B1 < 0 Then Throw New IO.EndOfStreamException()
+        Return (B0 << 8) Or B1
+    End Function
+
+    Private Function NbtReadInt32BE(Br As IO.BinaryReader) As Integer
+        Dim B0 As Integer = Br.ReadByte()
+        Dim B1 As Integer = Br.ReadByte()
+        Dim B2 As Integer = Br.ReadByte()
+        Dim B3 As Integer = Br.ReadByte()
+        If B0 < 0 OrElse B1 < 0 OrElse B2 < 0 OrElse B3 < 0 Then Throw New IO.EndOfStreamException()
+        Return (B0 << 24) Or (B1 << 16) Or (B2 << 8) Or B3
+    End Function
+
+    Private Sub NbtSkipBytes(Br As IO.BinaryReader, Count As Integer)
+        If Count <= 0 Then Return
+        Dim Buf(8191) As Byte
+        While Count > 0
+            Dim Want As Integer = Math.Min(Count, Buf.Length)
+            Dim Got As Integer = Br.Read(Buf, 0, Want)
+            If Got <= 0 Then Throw New IO.EndOfStreamException()
+            Count -= Got
+        End While
+    End Sub
+
     Private Function NbtReadName(Br As IO.BinaryReader) As String
-        Dim Length As Integer = Br.ReadInt16()
+        Dim Length As Integer = NbtReadUInt16BE(Br)
+        If Length = 0 Then Return ""
         Dim Buf(Length - 1) As Byte
-        For i As Integer = 0 To Length - 1
-            Buf(i) = Br.ReadByte()
-        Next
+        Dim ReadCount As Integer = 0
+        While ReadCount < Length
+            Dim Got As Integer = Br.Read(Buf, ReadCount, Length - ReadCount)
+            If Got <= 0 Then Throw New IO.EndOfStreamException()
+            ReadCount += Got
+        End While
         Return System.Text.Encoding.UTF8.GetString(Buf)
     End Function
 
     Private Function NbtReadStringValue(Br As IO.BinaryReader) As String
-        Dim Length As Integer = Br.ReadInt16()
+        Dim Length As Integer = NbtReadUInt16BE(Br)
+        If Length = 0 Then Return ""
         Dim Buf(Length - 1) As Byte
-        For i As Integer = 0 To Length - 1
-            Buf(i) = Br.ReadByte()
-        Next
+        Dim ReadCount As Integer = 0
+        While ReadCount < Length
+            Dim Got As Integer = Br.Read(Buf, ReadCount, Length - ReadCount)
+            If Got <= 0 Then Throw New IO.EndOfStreamException()
+            ReadCount += Got
+        End While
         Return System.Text.Encoding.UTF8.GetString(Buf)
     End Function
 
     Private Sub NbtSkip(Br As IO.BinaryReader, TagType As Byte)
         Select Case TagType
             Case 1
-                Br.ReadByte()
+                If Br.ReadByte() < 0 Then Throw New IO.EndOfStreamException()
             Case 2
-                Br.ReadInt16()
+                NbtSkipBytes(Br, 2)
             Case 3, 5
-                Br.ReadInt32()
+                NbtSkipBytes(Br, 4)
             Case 4, 6
-                Br.ReadInt64()
+                NbtSkipBytes(Br, 8)
             Case 7
-                Dim N As Integer = Br.ReadInt32()
-                For i As Integer = 1 To N
-                    Br.ReadByte()
-                Next
+                NbtSkipBytes(Br, NbtReadInt32BE(Br))
             Case 8
                 NbtReadStringValue(Br)
             Case 9
                 Dim ElemType As Byte = Br.ReadByte()
-                Dim Count As Integer = Br.ReadInt32()
+                Dim Count As Integer = NbtReadInt32BE(Br)
                 For i As Integer = 1 To Count
                     NbtSkip(Br, ElemType)
                 Next
@@ -609,15 +643,9 @@ Public Module ModServerLink
                     NbtSkip(Br, T)
                 End While
             Case 11
-                Dim N As Integer = Br.ReadInt32()
-                For i As Integer = 1 To N
-                    Br.ReadInt32()
-                Next
+                NbtSkipBytes(Br, NbtReadInt32BE(Br) * 4)
             Case 12
-                Dim N As Integer = Br.ReadInt32()
-                For i As Integer = 1 To N
-                    Br.ReadInt64()
-                Next
+                NbtSkipBytes(Br, NbtReadInt32BE(Br) * 8)
         End Select
     End Sub
 
@@ -632,7 +660,7 @@ Public Module ModServerLink
                     Bw.Write(CByte(9)) 'TAG_List
                     NbtWriteName(Bw, "servers")
                     Bw.Write(CByte(10)) '元素类型：TAG_Compound
-                    Bw.Write(Items.Count)
+                    NbtWriteInt32BE(Bw, Items.Count)
                     For Each Item As KeyValuePair(Of String, String) In Items
                         Bw.Write(CByte(8))
                         NbtWriteName(Bw, "ip")
@@ -650,15 +678,27 @@ Public Module ModServerLink
         End Using
     End Sub
 
+    Private Sub NbtWriteUInt16BE(Bw As IO.BinaryWriter, Value As Integer)
+        Bw.Write(CByte((Value >> 8) And &HFF))
+        Bw.Write(CByte(Value And &HFF))
+    End Sub
+
+    Private Sub NbtWriteInt32BE(Bw As IO.BinaryWriter, Value As Integer)
+        Bw.Write(CByte((Value >> 24) And &HFF))
+        Bw.Write(CByte((Value >> 16) And &HFF))
+        Bw.Write(CByte((Value >> 8) And &HFF))
+        Bw.Write(CByte(Value And &HFF))
+    End Sub
+
     Private Sub NbtWriteName(Bw As IO.BinaryWriter, Name As String)
         Dim Bytes As Byte() = System.Text.Encoding.UTF8.GetBytes(Name)
-        Bw.Write(CShort(Bytes.Length))
+        NbtWriteUInt16BE(Bw, Bytes.Length)
         Bw.Write(Bytes)
     End Sub
 
     Private Sub NbtWriteStringValue(Bw As IO.BinaryWriter, Value As String)
         Dim Bytes As Byte() = System.Text.Encoding.UTF8.GetBytes(Value)
-        Bw.Write(CShort(Bytes.Length))
+        NbtWriteUInt16BE(Bw, Bytes.Length)
         Bw.Write(Bytes)
     End Sub
 

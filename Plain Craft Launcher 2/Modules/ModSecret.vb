@@ -242,7 +242,7 @@ Friend Module ModSecret
 
                     '下载更新包：与 MC 下载一样走加载器任务，进度显示在右下角的任务管理里
                     Hint("正在下载更新，进度可以在右下角的任务管理中查看")
-                    Dim UpdateFiles As New List(Of NetFile) From {New NetFile(Info.Url, PackagePath, New FileChecker)}
+                    Dim UpdateFiles As New List(Of NetFile) From {New NetFile({Info.Url}, PackagePath, New FileChecker)}
                     Dim UpdateDownloader As New LoaderDownload("下载 PCL 更新包", UpdateFiles)
                     Dim UpdateLoader As New LoaderCombo(Of String)("PCL 更新", New List(Of LoaderBase) From {UpdateDownloader}) With {
                         .OnStateChanged = AddressOf LoaderStateChangedHintOnly}
