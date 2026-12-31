@@ -74,23 +74,19 @@ Public Class PageInstanceServer
                 Return
             End If
             DirectoryUtils.Create(IO.Path.GetDirectoryName(Path) & "\")
-            Dim Items As New List(Of KeyValuePair(Of String, String))
+            Dim Doc As NbtServerDocument
             If IO.File.Exists(Path) Then
                 Try
-                    Items = NbtReadServers(Path)
+                    Doc = NbtLoadServerDocument(Path)
                 Catch ex As Exception
                     Logger.Warn(ex, "读取 servers.dat 失败，将重建")
+                    Doc = NbtCreateServerDocument()
                 End Try
+            Else
+                Doc = NbtCreateServerDocument()
             End If
-            Dim Found As Boolean = False
-            For i As Integer = 0 To Items.Count - 1
-                If Items(i).Key = Ip Then
-                    Items(i) = New KeyValuePair(Of String, String)(Ip, Name)
-                    Found = True
-                End If
-            Next
-            If Not Found Then Items.Add(New KeyValuePair(Of String, String)(Ip, Name))
-            NbtWriteServers(Path, Items, ShouldUseGzipServers(IO.Path.GetDirectoryName(Path) & "\"))
+            Doc.AddOrUpdate(Name, Ip)
+            NbtSaveServerDocument(Doc, Path, ShouldUseGzipServers(IO.Path.GetDirectoryName(Path) & "\"))
             TextServerIp.Text = ""
             TextServerName.Text = ""
             Reload()
@@ -107,9 +103,9 @@ Public Class PageInstanceServer
         Try
             Dim Path As String = ServerFile
             If Path Is Nothing OrElse Not IO.File.Exists(Path) Then Return
-            Dim Items As List(Of KeyValuePair(Of String, String)) = NbtReadServers(Path)
-            Items.RemoveAll(Function(It) It.Key = Ip)
-            NbtWriteServers(Path, Items, ShouldUseGzipServers(IO.Path.GetDirectoryName(Path) & "\"))
+            Dim Doc As NbtServerDocument = NbtLoadServerDocument(Path)
+            Doc.RemoveByIp(Ip)
+            NbtSaveServerDocument(Doc, Path, ShouldUseGzipServers(IO.Path.GetDirectoryName(Path) & "\"))
             Reload()
             Hint($"已删除 {Name}", HintType.Blue)
         Catch ex As Exception

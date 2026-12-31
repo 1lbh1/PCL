@@ -442,26 +442,21 @@ Public Module ModServerLink
         If Folder Is Nothing Then Return False
         If Not IO.Directory.Exists(Folder) Then IO.Directory.CreateDirectory(Folder)
         Dim Path As String = IO.Path.Combine(Folder, "servers.dat")
-        Dim Items As New List(Of KeyValuePair(Of String, String))
+        Dim Doc As NbtServerDocument
         If IO.File.Exists(Path) Then
             Try
-                Items = NbtReadServers(Path)
+                Doc = NbtLoadServerDocument(Path)
             Catch ex As Exception
                 Logger.Warn(ex, "读取 servers.dat 失败，将重建")
-                Items = New List(Of KeyValuePair(Of String, String))
+                Doc = NbtCreateServerDocument()
             End Try
+        Else
+            Doc = NbtCreateServerDocument()
         End If
-        '同一个地址就更新名字，不重复添加
-        Dim Found As Boolean = False
-        For i As Integer = 0 To Items.Count - 1
-            If Items(i).Key = Ip Then
-                Items(i) = New KeyValuePair(Of String, String)(Ip, Name)
-                Found = True
-            End If
-        Next
-        If Not Found Then Items.Add(New KeyValuePair(Of String, String)(Ip, Name))
+        '同一个地址就更新名字，不重复添加；其余字段（icon、acceptTextures 等）原样保留
+        Doc.AddOrUpdate(Name, Ip)
         ' 保持兼容：旧版游戏（1.20.2 之前）的 servers.dat 是 GZip，1.20.2 起的新版游戏改为未压缩 NBT
-        NbtWriteServers(Path, Items, ShouldUseGzipServers(Folder))
+        NbtSaveServerDocument(Doc, Path, ShouldUseGzipServers(Folder))
         Return True
     End Function
 
@@ -488,7 +483,281 @@ Public Module ModServerLink
         Return False
     End Function
 
-    ' ———— 极简 NBT：只关心 servers 里的 ip / name ————
+        ' ———— NBT 服务器列表（复用 C++ 版的 NBT 读写思路，补全全部标签类型，不弹外部窗口） ————
+
+    Friend Enum NbtTagType As Byte
+        EndTag = 0
+        ByteTag = 1
+        ShortTag = 2
+        IntTag = 3
+        LongTag = 4
+        FloatTag = 5
+        DoubleTag = 6
+        ByteArrayTag = 7
+        StringTag = 8
+        ListTag = 9
+        CompoundTag = 10
+        IntArrayTag = 11
+        LongArrayTag = 12
+    End Enum
+
+    Friend Class NbtCompoundEntry
+        Public Name As String
+        Public Value As NbtNode
+
+        Public Sub New(EntryName As String, EntryValue As NbtNode)
+            Name = EntryName
+            Value = EntryValue
+        End Sub
+    End Class
+
+    Friend Class NbtNode
+        Public Type As NbtTagType = NbtTagType.EndTag
+        Public ByteValue As Byte
+        Public ShortValue As UShort
+        Public IntValue As Integer
+        Public LongValue As Long
+        Public FloatValue As Single
+        Public DoubleValue As Double
+        Public ByteArrayValue As Byte() = Array.Empty(Of Byte)()
+        Public IntArrayValue As Integer() = Array.Empty(Of Integer)()
+        Public LongArrayValue As Long() = Array.Empty(Of Long)()
+        Public StringValue As String = ""
+        Public ListElementType As NbtTagType = NbtTagType.EndTag
+        Public ListValue As New List(Of NbtNode)
+        Public CompoundValue As New List(Of NbtCompoundEntry)
+
+        Public Function Find(Key As String) As NbtNode
+            For Each Entry As NbtCompoundEntry In CompoundValue
+                If Entry.Name = Key Then Return Entry.Value
+            Next
+            Return Nothing
+        End Function
+
+        Public Function GetString(Key As String, Optional DefaultValue As String = "") As String
+            Dim Child As NbtNode = Find(Key)
+            If Child IsNot Nothing AndAlso Child.Type = NbtTagType.StringTag Then Return Child.StringValue
+            Return DefaultValue
+        End Function
+
+        Public Sub SetString(Key As String, Value As String)
+            Dim Text As String = If(Value, "")
+            Dim Child As NbtNode = Find(Key)
+            If Child IsNot Nothing Then
+                Child.Type = NbtTagType.StringTag
+                Child.StringValue = Text
+                Child.ListValue.Clear()
+                Child.CompoundValue.Clear()
+                Child.ByteArrayValue = Array.Empty(Of Byte)()
+                Child.IntArrayValue = Array.Empty(Of Integer)()
+                Child.LongArrayValue = Array.Empty(Of Long)()
+                Return
+            End If
+            CompoundValue.Add(New NbtCompoundEntry(Key, New NbtNode With {.Type = NbtTagType.StringTag, .StringValue = Text}))
+        End Sub
+    End Class
+
+    ''' <summary>
+    ''' 一份 servers.dat 的完整 NBT 树；修改服务器名称时只动 name 字段，其余根字段和服务器字段原样保留。
+    ''' </summary>
+    Friend Class NbtServerDocument
+        Public RootName As String = ""
+        Public Root As NbtNode
+        Public Servers As NbtNode
+        Public WasGZip As Boolean
+
+        Public ReadOnly Property Items As List(Of KeyValuePair(Of String, String))
+            Get
+                Dim Result As New List(Of KeyValuePair(Of String, String))
+                If Servers Is Nothing Then Return Result
+                For Each Entry As NbtNode In Servers.ListValue
+                    If Entry.Type <> NbtTagType.CompoundTag Then Continue For
+                    Dim Ip As String = Entry.GetString("ip")
+                    If Ip = "" Then Continue For
+                    Dim SName As String = Entry.GetString("name")
+                    Result.Add(New KeyValuePair(Of String, String)(Ip, If(SName = "", Ip, SName)))
+                Next
+                Return Result
+            End Get
+        End Property
+
+        Public Sub EnsureServers()
+            If Root Is Nothing Then
+                RootName = ""
+                Root = New NbtNode With {.Type = NbtTagType.CompoundTag}
+            End If
+            If Root.Type <> NbtTagType.CompoundTag Then Throw New IO.InvalidDataException("servers.dat 根节点不是 Compound")
+            Dim Existing As NbtNode = Root.Find("servers")
+            If Existing IsNot Nothing AndAlso Existing.Type = NbtTagType.ListTag Then
+                Servers = Existing
+            Else
+                If Existing IsNot Nothing Then Root.CompoundValue.RemoveAll(Function(E As NbtCompoundEntry) E.Name = "servers")
+                Servers = New NbtNode With {.Type = NbtTagType.ListTag, .ListElementType = NbtTagType.CompoundTag}
+                Root.CompoundValue.Add(New NbtCompoundEntry("servers", Servers))
+            End If
+            If Servers.ListElementType = NbtTagType.EndTag AndAlso Servers.ListValue.Count = 0 Then
+                Servers.ListElementType = NbtTagType.CompoundTag
+            End If
+        End Sub
+
+        Public Function AddOrUpdate(Name As String, Ip As String) As Boolean
+            EnsureServers()
+            Dim Found As Boolean = False
+            For Each Entry As NbtNode In Servers.ListValue
+                If Entry.Type <> NbtTagType.CompoundTag Then Continue For
+                If Entry.GetString("ip") = Ip Then
+                    Entry.SetString("name", Name)
+                    Found = True
+                End If
+            Next
+            If Not Found Then
+                Dim Entry As New NbtNode With {.Type = NbtTagType.CompoundTag}
+                Entry.CompoundValue.Add(New NbtCompoundEntry("ip", New NbtNode With {.Type = NbtTagType.StringTag, .StringValue = Ip}))
+                Entry.CompoundValue.Add(New NbtCompoundEntry("name", New NbtNode With {.Type = NbtTagType.StringTag, .StringValue = Name}))
+                Servers.ListValue.Add(Entry)
+            End If
+            Return True
+        End Function
+
+        Public Function RemoveByIp(Ip As String) As Integer
+            If Servers Is Nothing Then Return 0
+            Return Servers.ListValue.RemoveAll(Function(Entry As NbtNode) Entry.Type = NbtTagType.CompoundTag AndAlso Entry.GetString("ip") = Ip)
+        End Function
+
+        Public Function RenameAt(Index As Integer, NewName As String) As Boolean
+            If Servers Is Nothing OrElse Index < 0 OrElse Index >= Servers.ListValue.Count Then Return False
+            Dim Entry As NbtNode = Servers.ListValue(Index)
+            If Entry.Type <> NbtTagType.CompoundTag Then Return False
+            Entry.SetString("name", NewName)
+            Return True
+        End Function
+    End Class
+
+    Private Const NbtMaxDepth As Integer = 256
+    Private Const NbtMaxCollectionCount As Integer = 1000000
+    Private Const NbtMaxByteArrayLength As Integer = 64 * 1024 * 1024
+
+    Private Function NbtReadByte(Br As IO.BinaryReader) As Integer
+        Dim Value As Integer = Br.ReadByte()
+        If Value < 0 Then Throw New IO.EndOfStreamException()
+        Return Value
+    End Function
+
+    Private Function NbtReadUInt16BE(Br As IO.BinaryReader) As Integer
+        Dim B0 As Integer = NbtReadByte(Br)
+        Dim B1 As Integer = NbtReadByte(Br)
+        Return (B0 << 8) Or B1
+    End Function
+
+    Private Function NbtReadInt32BE(Br As IO.BinaryReader) As Integer
+        Dim B(3) As Byte
+        For I As Integer = 0 To 3
+            B(3 - I) = CByte(NbtReadByte(Br))
+        Next
+        Return BitConverter.ToInt32(B, 0)
+    End Function
+
+    Private Function NbtReadInt64BE(Br As IO.BinaryReader) As Long
+        Dim B(7) As Byte
+        For I As Integer = 0 To 7
+            B(7 - I) = CByte(NbtReadByte(Br))
+        Next
+        Return BitConverter.ToInt64(B, 0)
+    End Function
+
+    Private Function NbtReadBytesExact(Br As IO.BinaryReader, Count As Integer) As Byte()
+        If Count < 0 Then Throw New IO.InvalidDataException("NBT 长度无效")
+        If Count = 0 Then Return Array.Empty(Of Byte)()
+        Dim Buf(Count - 1) As Byte
+        Dim ReadCount As Integer = 0
+        While ReadCount < Count
+            Dim Got As Integer = Br.Read(Buf, ReadCount, Count - ReadCount)
+            If Got <= 0 Then Throw New IO.EndOfStreamException()
+            ReadCount += Got
+        End While
+        Return Buf
+    End Function
+
+    Private Function NbtReadStringValue(Br As IO.BinaryReader) As String
+        Dim Length As Integer = NbtReadUInt16BE(Br)
+        If Length = 0 Then Return ""
+        Return System.Text.Encoding.UTF8.GetString(NbtReadBytesExact(Br, Length))
+    End Function
+
+    Private Function NbtReadCollectionLength(Br As IO.BinaryReader, What As String) As Integer
+        Dim Count As Integer = NbtReadInt32BE(Br)
+        If Count < 0 OrElse Count > NbtMaxCollectionCount Then
+            Throw New IO.InvalidDataException($"NBT {What} 长度无效：{Count}")
+        End If
+        Return Count
+    End Function
+
+    Private Function NbtReadNode(Br As IO.BinaryReader, TagType As NbtTagType, Depth As Integer) As NbtNode
+        If Depth > NbtMaxDepth Then Throw New IO.InvalidDataException("NBT 嵌套过深")
+        Dim Node As New NbtNode With {.Type = TagType}
+        Select Case TagType
+            Case NbtTagType.EndTag
+                Return Node
+            Case NbtTagType.ByteTag
+                Node.ByteValue = CByte(NbtReadByte(Br))
+            Case NbtTagType.ShortTag
+                Node.ShortValue = CUShort(NbtReadUInt16BE(Br))
+            Case NbtTagType.IntTag
+                Node.IntValue = NbtReadInt32BE(Br)
+            Case NbtTagType.LongTag
+                Node.LongValue = NbtReadInt64BE(Br)
+            Case NbtTagType.FloatTag
+                Dim B As Byte() = NbtReadBytesExact(Br, 4)
+                Array.Reverse(B)
+                Node.FloatValue = BitConverter.ToSingle(B, 0)
+            Case NbtTagType.DoubleTag
+                Dim B As Byte() = NbtReadBytesExact(Br, 8)
+                Array.Reverse(B)
+                Node.DoubleValue = BitConverter.ToDouble(B, 0)
+            Case NbtTagType.ByteArrayTag
+                Dim Length As Integer = NbtReadInt32BE(Br)
+                If Length < 0 OrElse Length > NbtMaxByteArrayLength Then Throw New IO.InvalidDataException($"NBT ByteArray 长度无效：{Length}")
+                Node.ByteArrayValue = NbtReadBytesExact(Br, Length)
+            Case NbtTagType.StringTag
+                Node.StringValue = NbtReadStringValue(Br)
+            Case NbtTagType.ListTag
+                Dim ElemType As Integer = NbtReadByte(Br)
+                If ElemType < 0 OrElse ElemType > CInt(NbtTagType.LongArrayTag) Then Throw New IO.InvalidDataException("NBT List 元素类型无效")
+                Node.ListElementType = CType(ElemType, NbtTagType)
+                Dim Count As Integer = NbtReadCollectionLength(Br, "List")
+                If Node.ListElementType = NbtTagType.EndTag AndAlso Count > 0 Then Throw New IO.InvalidDataException("NBT List 元素类型无效")
+                Node.ListValue.Capacity = Math.Min(Count, 4096)
+                For I As Integer = 1 To Count
+                    Node.ListValue.Add(NbtReadNode(Br, Node.ListElementType, Depth + 1))
+                Next
+            Case NbtTagType.CompoundTag
+                While True
+                    Dim ChildType As Integer = NbtReadByte(Br)
+                    If ChildType = 0 Then Exit While
+                    If ChildType > CInt(NbtTagType.LongArrayTag) Then Throw New IO.InvalidDataException("NBT 标签类型无效")
+                    Dim ChildName As String = NbtReadStringValue(Br)
+                    Node.CompoundValue.Add(New NbtCompoundEntry(ChildName, NbtReadNode(Br, CType(ChildType, NbtTagType), Depth + 1)))
+                    If Node.CompoundValue.Count > NbtMaxCollectionCount Then Throw New IO.InvalidDataException("NBT 标签数量过多")
+                End While
+            Case NbtTagType.IntArrayTag
+                Dim Length As Integer = NbtReadCollectionLength(Br, "IntArray")
+                Dim Arr As Integer() = If(Length = 0, Array.Empty(Of Integer)(), New Integer(Length - 1) {})
+                For I As Integer = 0 To Length - 1
+                    Arr(I) = NbtReadInt32BE(Br)
+                Next
+                Node.IntArrayValue = Arr
+            Case NbtTagType.LongArrayTag
+                Dim Length As Integer = NbtReadCollectionLength(Br, "LongArray")
+                Dim Arr As Long() = If(Length = 0, Array.Empty(Of Long)(), New Long(Length - 1) {})
+                For I As Integer = 0 To Length - 1
+                    Arr(I) = NbtReadInt64BE(Br)
+                Next
+                Node.LongArrayValue = Arr
+            Case Else
+                Throw New IO.InvalidDataException($"未知 NBT 标签类型 {CInt(TagType)}")
+        End Select
+        Return Node
+    End Function
 
     ''' <summary>
     ''' 判断文件是否为 GZip 格式（看开头两个字节 1F 8B）。
@@ -510,173 +779,35 @@ Public Module ModServerLink
     End Function
 
     ''' <summary>
-    ''' 读取 servers.dat，同时兼容未压缩（新版游戏写入）和 GZip 压缩（旧版游戏写入）两种格式。
+    ''' 读取 servers.dat（自动兼容 GZip 与 1.20.2+ 未压缩 NBT），返回保留全部字段的文档对象。
     ''' </summary>
-    Friend Function NbtReadServers(Path As String) As List(Of KeyValuePair(Of String, String))
-        Dim Items As New List(Of KeyValuePair(Of String, String))
+    Friend Function NbtLoadServerDocument(Path As String) As NbtServerDocument
+        If Not IO.File.Exists(Path) Then Return NbtCreateServerDocument()
         Using Fs As IO.Stream = IO.File.OpenRead(Path)
             Dim Src As IO.Stream = Fs
+            Dim WasGzip As Boolean = IsGzipStream(Fs)
             Try
-                If IsGzipStream(Fs) Then Src = New IO.Compression.GZipStream(Fs, IO.Compression.CompressionMode.Decompress)
-                Using Br As New IO.BinaryReader(Src)
-                    If Br.ReadByte() <> 10 Then Return Items
-                    NbtReadName(Br)
-                    While True
-                        Dim TagType As Byte = Br.ReadByte()
-                        If TagType = 0 Then Exit While
-                        Dim TagName As String = NbtReadName(Br)
-                        If TagType = 9 AndAlso TagName = "servers" Then
-                            Dim ElemType As Byte = Br.ReadByte()
-                            Dim Count As Integer = NbtReadInt32BE(Br)
-                            For i As Integer = 1 To Count
-                                If ElemType = 10 Then
-                                    Dim Ip As String = "", SName As String = ""
-                                    While True
-                                        Dim T As Byte = Br.ReadByte()
-                                        If T = 0 Then Exit While
-                                        Dim N As String = NbtReadName(Br)
-                                        If T = 8 Then
-                                            Dim V As String = NbtReadStringValue(Br)
-                                            If N = "ip" Then Ip = V
-                                            If N = "name" Then SName = V
-                                        Else
-                                            NbtSkip(Br, T)
-                                        End If
-                                    End While
-                                    If Ip <> "" Then Items.Add(New KeyValuePair(Of String, String)(Ip, If(SName = "", Ip, SName)))
-                                Else
-                                    NbtSkip(Br, ElemType)
-                                End If
-                            Next
-                        Else
-                            NbtSkip(Br, TagType)
-                        End If
-                    End While
+                If WasGzip Then Src = New IO.Compression.GZipStream(Fs, IO.Compression.CompressionMode.Decompress)
+                Using Br As New IO.BinaryReader(Src, System.Text.Encoding.UTF8, True)
+                    Dim RootType As Integer = NbtReadByte(Br)
+                    If RootType <> CInt(NbtTagType.CompoundTag) Then Throw New IO.InvalidDataException("servers.dat 根节点不是 Compound")
+                    Dim RootName As String = NbtReadStringValue(Br)
+                    Dim Root As NbtNode = NbtReadNode(Br, NbtTagType.CompoundTag, 0)
+                    Dim Doc As New NbtServerDocument With {.RootName = RootName, .Root = Root, .WasGZip = WasGzip}
+                    Doc.EnsureServers()
+                    Return Doc
                 End Using
             Finally
                 If Not ReferenceEquals(Src, Fs) Then Src.Dispose()
             End Try
         End Using
-        Return Items
     End Function
 
-    'NBT 规定多字节整数一律为大端序（与 Java DataInputStream 一致），
-    '不能直接用 BinaryReader.ReadInt16/ReadInt32（那是小端序，会把长度读反导致越界或解析错位）
-    Private Function NbtReadUInt16BE(Br As IO.BinaryReader) As Integer
-        Dim B0 As Integer = Br.ReadByte()
-        Dim B1 As Integer = Br.ReadByte()
-        If B0 < 0 OrElse B1 < 0 Then Throw New IO.EndOfStreamException()
-        Return (B0 << 8) Or B1
+    Friend Function NbtCreateServerDocument() As NbtServerDocument
+        Dim Doc As New NbtServerDocument With {.RootName = "", .Root = New NbtNode With {.Type = NbtTagType.CompoundTag}}
+        Doc.EnsureServers()
+        Return Doc
     End Function
-
-    Private Function NbtReadInt32BE(Br As IO.BinaryReader) As Integer
-        Dim B0 As Integer = Br.ReadByte()
-        Dim B1 As Integer = Br.ReadByte()
-        Dim B2 As Integer = Br.ReadByte()
-        Dim B3 As Integer = Br.ReadByte()
-        If B0 < 0 OrElse B1 < 0 OrElse B2 < 0 OrElse B3 < 0 Then Throw New IO.EndOfStreamException()
-        Return (B0 << 24) Or (B1 << 16) Or (B2 << 8) Or B3
-    End Function
-
-    Private Sub NbtSkipBytes(Br As IO.BinaryReader, Count As Integer)
-        If Count <= 0 Then Return
-        Dim Buf(8191) As Byte
-        While Count > 0
-            Dim Want As Integer = Math.Min(Count, Buf.Length)
-            Dim Got As Integer = Br.Read(Buf, 0, Want)
-            If Got <= 0 Then Throw New IO.EndOfStreamException()
-            Count -= Got
-        End While
-    End Sub
-
-    Private Function NbtReadName(Br As IO.BinaryReader) As String
-        Dim Length As Integer = NbtReadUInt16BE(Br)
-        If Length = 0 Then Return ""
-        Dim Buf(Length - 1) As Byte
-        Dim ReadCount As Integer = 0
-        While ReadCount < Length
-            Dim Got As Integer = Br.Read(Buf, ReadCount, Length - ReadCount)
-            If Got <= 0 Then Throw New IO.EndOfStreamException()
-            ReadCount += Got
-        End While
-        Return System.Text.Encoding.UTF8.GetString(Buf)
-    End Function
-
-    Private Function NbtReadStringValue(Br As IO.BinaryReader) As String
-        Dim Length As Integer = NbtReadUInt16BE(Br)
-        If Length = 0 Then Return ""
-        Dim Buf(Length - 1) As Byte
-        Dim ReadCount As Integer = 0
-        While ReadCount < Length
-            Dim Got As Integer = Br.Read(Buf, ReadCount, Length - ReadCount)
-            If Got <= 0 Then Throw New IO.EndOfStreamException()
-            ReadCount += Got
-        End While
-        Return System.Text.Encoding.UTF8.GetString(Buf)
-    End Function
-
-    Private Sub NbtSkip(Br As IO.BinaryReader, TagType As Byte)
-        Select Case TagType
-            Case 1
-                If Br.ReadByte() < 0 Then Throw New IO.EndOfStreamException()
-            Case 2
-                NbtSkipBytes(Br, 2)
-            Case 3, 5
-                NbtSkipBytes(Br, 4)
-            Case 4, 6
-                NbtSkipBytes(Br, 8)
-            Case 7
-                NbtSkipBytes(Br, NbtReadInt32BE(Br))
-            Case 8
-                NbtReadStringValue(Br)
-            Case 9
-                Dim ElemType As Byte = Br.ReadByte()
-                Dim Count As Integer = NbtReadInt32BE(Br)
-                For i As Integer = 1 To Count
-                    NbtSkip(Br, ElemType)
-                Next
-            Case 10
-                While True
-                    Dim T As Byte = Br.ReadByte()
-                    If T = 0 Then Exit While
-                    NbtReadName(Br)
-                    NbtSkip(Br, T)
-                End While
-            Case 11
-                NbtSkipBytes(Br, NbtReadInt32BE(Br) * 4)
-            Case 12
-                NbtSkipBytes(Br, NbtReadInt32BE(Br) * 8)
-        End Select
-    End Sub
-
-    Friend Sub NbtWriteServers(Path As String, Items As List(Of KeyValuePair(Of String, String)), Optional Compressed As Boolean = False)
-        Using Fs As IO.Stream = IO.File.Create(Path)
-            Dim Dst As IO.Stream = Fs
-            Try
-                If Compressed Then Dst = New IO.Compression.GZipStream(Fs, IO.Compression.CompressionMode.Compress)
-                Using Bw As New IO.BinaryWriter(Dst)
-                    Bw.Write(CByte(10)) 'ROOT: TAG_Compound
-                    NbtWriteName(Bw, "")
-                    Bw.Write(CByte(9)) 'TAG_List
-                    NbtWriteName(Bw, "servers")
-                    Bw.Write(CByte(10)) '元素类型：TAG_Compound
-                    NbtWriteInt32BE(Bw, Items.Count)
-                    For Each Item As KeyValuePair(Of String, String) In Items
-                        Bw.Write(CByte(8))
-                        NbtWriteName(Bw, "ip")
-                        NbtWriteStringValue(Bw, Item.Key)
-                        Bw.Write(CByte(8))
-                        NbtWriteName(Bw, "name")
-                        NbtWriteStringValue(Bw, Item.Value)
-                        Bw.Write(CByte(0))
-                    Next
-                    Bw.Write(CByte(0)) '根结束
-                End Using
-            Finally
-                If Not ReferenceEquals(Dst, Fs) Then Dst.Dispose()
-            End Try
-        End Using
-    End Sub
 
     Private Sub NbtWriteUInt16BE(Bw As IO.BinaryWriter, Value As Integer)
         Bw.Write(CByte((Value >> 8) And &HFF))
@@ -684,22 +815,151 @@ Public Module ModServerLink
     End Sub
 
     Private Sub NbtWriteInt32BE(Bw As IO.BinaryWriter, Value As Integer)
-        Bw.Write(CByte((Value >> 24) And &HFF))
-        Bw.Write(CByte((Value >> 16) And &HFF))
-        Bw.Write(CByte((Value >> 8) And &HFF))
-        Bw.Write(CByte(Value And &HFF))
+        Dim B As Byte() = BitConverter.GetBytes(Value)
+        Array.Reverse(B)
+        Bw.Write(B)
     End Sub
 
-    Private Sub NbtWriteName(Bw As IO.BinaryWriter, Name As String)
-        Dim Bytes As Byte() = System.Text.Encoding.UTF8.GetBytes(Name)
+    Private Sub NbtWriteInt64BE(Bw As IO.BinaryWriter, Value As Long)
+        Dim B As Byte() = BitConverter.GetBytes(Value)
+        Array.Reverse(B)
+        Bw.Write(B)
+    End Sub
+
+    Private Sub NbtWriteString(Bw As IO.BinaryWriter, Value As String)
+        Dim Bytes As Byte() = System.Text.Encoding.UTF8.GetBytes(If(Value, ""))
+        If Bytes.Length > 65535 Then Throw New IO.InvalidDataException("NBT 字符串过长")
         NbtWriteUInt16BE(Bw, Bytes.Length)
         Bw.Write(Bytes)
     End Sub
 
-    Private Sub NbtWriteStringValue(Bw As IO.BinaryWriter, Value As String)
-        Dim Bytes As Byte() = System.Text.Encoding.UTF8.GetBytes(Value)
-        NbtWriteUInt16BE(Bw, Bytes.Length)
-        Bw.Write(Bytes)
+    Private Sub NbtWriteNode(Bw As IO.BinaryWriter, Node As NbtNode, Depth As Integer)
+        If Depth > NbtMaxDepth Then Throw New IO.InvalidDataException("NBT 嵌套过深")
+        If Node Is Nothing Then Throw New IO.InvalidDataException("NBT 节点为空")
+        Select Case Node.Type
+            Case NbtTagType.EndTag
+                ' 空节点由父级处理，不单独写
+            Case NbtTagType.ByteTag
+                Bw.Write(Node.ByteValue)
+            Case NbtTagType.ShortTag
+                NbtWriteUInt16BE(Bw, CInt(Node.ShortValue))
+            Case NbtTagType.IntTag
+                NbtWriteInt32BE(Bw, Node.IntValue)
+            Case NbtTagType.LongTag
+                NbtWriteInt64BE(Bw, Node.LongValue)
+            Case NbtTagType.FloatTag
+                Dim B As Byte() = BitConverter.GetBytes(Node.FloatValue)
+                Array.Reverse(B)
+                Bw.Write(B)
+            Case NbtTagType.DoubleTag
+                Dim B As Byte() = BitConverter.GetBytes(Node.DoubleValue)
+                Array.Reverse(B)
+                Bw.Write(B)
+            Case NbtTagType.ByteArrayTag
+                Dim Arr As Byte() = If(Node.ByteArrayValue, Array.Empty(Of Byte)())
+                NbtWriteInt32BE(Bw, Arr.Length)
+                Bw.Write(Arr)
+            Case NbtTagType.StringTag
+                NbtWriteString(Bw, Node.StringValue)
+            Case NbtTagType.ListTag
+                Dim ElemType As NbtTagType = Node.ListElementType
+                If ElemType = NbtTagType.EndTag AndAlso Node.ListValue.Count > 0 Then Throw New IO.InvalidDataException("NBT List 元素类型缺失")
+                Bw.Write(CByte(ElemType))
+                NbtWriteInt32BE(Bw, Node.ListValue.Count)
+                For Each Child As NbtNode In Node.ListValue
+                    NbtWriteNode(Bw, Child, Depth + 1)
+                Next
+            Case NbtTagType.CompoundTag
+                For Each Entry As NbtCompoundEntry In Node.CompoundValue
+                    If Entry.Value Is Nothing OrElse Entry.Value.Type = NbtTagType.EndTag Then Throw New IO.InvalidDataException("NBT Compound 含无效子节点")
+                    Bw.Write(CByte(Entry.Value.Type))
+                    NbtWriteString(Bw, Entry.Name)
+                    NbtWriteNode(Bw, Entry.Value, Depth + 1)
+                Next
+                Bw.Write(CByte(0))
+            Case NbtTagType.IntArrayTag
+                Dim Arr As Integer() = If(Node.IntArrayValue, Array.Empty(Of Integer)())
+                NbtWriteInt32BE(Bw, Arr.Length)
+                For Each Value As Integer In Arr
+                    NbtWriteInt32BE(Bw, Value)
+                Next
+            Case NbtTagType.LongArrayTag
+                Dim Arr As Long() = If(Node.LongArrayValue, Array.Empty(Of Long)())
+                NbtWriteInt32BE(Bw, Arr.Length)
+                For Each Value As Long In Arr
+                    NbtWriteInt64BE(Bw, Value)
+                Next
+            Case Else
+                Throw New IO.InvalidDataException($"未知 NBT 标签类型 {CInt(Node.Type)}")
+        End Select
+    End Sub
+
+    ''' <summary>
+    ''' 写回 servers.dat：先写临时文件，再用 File.Replace 原子替换，并把旧文件备份为 .bak。
+    ''' </summary>
+    Friend Sub NbtSaveServerDocument(Document As NbtServerDocument, Path As String, Compressed As Boolean)
+        If Document Is Nothing Then Throw New ArgumentNullException(NameOf(Document))
+        If String.IsNullOrEmpty(Path) Then Throw New ArgumentException("路径为空", NameOf(Path))
+        Document.EnsureServers()
+        Dim Dir As String = IO.Path.GetDirectoryName(Path)
+        If Not String.IsNullOrEmpty(Dir) AndAlso Not IO.Directory.Exists(Dir) Then IO.Directory.CreateDirectory(Dir)
+        Dim Tmp As String = Path & ".tmp"
+        Try
+            Using Fs As IO.Stream = IO.File.Create(Tmp)
+                If Compressed Then
+                    Using Gz As New IO.Compression.GZipStream(Fs, IO.Compression.CompressionMode.Compress, True)
+                        Using Bw As New IO.BinaryWriter(Gz, New System.Text.UTF8Encoding(False), True)
+                            Bw.Write(CByte(NbtTagType.CompoundTag))
+                            NbtWriteString(Bw, Document.RootName)
+                            NbtWriteNode(Bw, Document.Root, 0)
+                        End Using
+                    End Using
+                Else
+                    Using Bw As New IO.BinaryWriter(Fs, New System.Text.UTF8Encoding(False), True)
+                        Bw.Write(CByte(NbtTagType.CompoundTag))
+                        NbtWriteString(Bw, Document.RootName)
+                        NbtWriteNode(Bw, Document.Root, 0)
+                    End Using
+                End If
+            End Using
+            Dim Backup As String = Path & ".bak"
+            If IO.File.Exists(Path) Then
+                Try
+                    IO.File.Replace(Tmp, Path, Backup, True)
+                Catch
+                    IO.File.Copy(Path, Backup, True)
+                    IO.File.Copy(Tmp, Path, True)
+                    IO.File.Delete(Tmp)
+                End Try
+            Else
+                IO.File.Move(Tmp, Path)
+            End If
+        Finally
+            If IO.File.Exists(Tmp) Then
+                Try
+                    IO.File.Delete(Tmp)
+                Catch
+                End Try
+            End If
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 兼容旧调用：只返回 ip/name 列表（写回时请用 NbtServerDocument，避免丢 icon 等字段）。
+    ''' </summary>
+    Friend Function NbtReadServers(Path As String) As List(Of KeyValuePair(Of String, String))
+        Return NbtLoadServerDocument(Path).Items
+    End Function
+
+    ''' <summary>
+    ''' 兼容旧调用：用 ip/name 列表重建 servers.dat（不保留 icon 等额外字段）。
+    ''' </summary>
+    Friend Sub NbtWriteServers(Path As String, Items As List(Of KeyValuePair(Of String, String)), Optional Compressed As Boolean = False)
+        Dim Doc As NbtServerDocument = NbtCreateServerDocument()
+        For Each Item As KeyValuePair(Of String, String) In Items
+            Doc.AddOrUpdate(Item.Value, Item.Key)
+        Next
+        NbtSaveServerDocument(Doc, Path, Compressed)
     End Sub
 
 End Module
