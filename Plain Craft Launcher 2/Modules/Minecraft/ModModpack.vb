@@ -156,6 +156,37 @@ Public Module ModModpack
             "不兼容的加载器", "取消", $"不安装 {LoaderName} 并继续") = 1 Then Throw New OperationCanceledException
     End Sub
 
+    ''' <summary>
+    ''' 获取安装整合包时使用的版本名。
+    ''' </summary>
+    ''' <param name="AlwaysAsk">版本名可用时是否也弹窗确认。</param>
+    Public Function GetModpackInstanceName(InstanceName As String, Optional AlwaysAsk As Boolean = False) As String
+        Dim Folder = McFolderSelected & "versions"
+        Dim Prompt As String = ""
+        If New ValidateFolderName().Validate(InstanceName) = "" Then
+            Dim AvailableName = PathUtils.GetLastPart(GetNonConflictingPath(Path.Combine(Folder, InstanceName)))
+            If AvailableName <> InstanceName Then
+                Prompt = "版本名称重复，请确认新名称"
+                InstanceName = AvailableName
+            ElseIf Not AlwaysAsk Then
+                Return InstanceName
+            End If
+        End If
+        InstanceName = MyMsgBoxInput("输入版本名称", Prompt, InstanceName, New Collection(Of Validate) From {New ValidateFolderName(Folder)})
+        If String.IsNullOrEmpty(InstanceName) Then Throw New OperationCanceledException
+        Return InstanceName
+    End Function
+
+    ''' <summary>若路径已被占用，则在名称后追加序号直到不冲突。</summary>
+    Private Function GetNonConflictingPath(Path As String) As String
+        If Not IO.Directory.Exists(Path) AndAlso Not IO.File.Exists(Path) Then Return Path
+        For i = 2 To 10000
+            Dim Candidate = Path & " (" & i & ")"
+            If Not IO.Directory.Exists(Candidate) AndAlso Not IO.File.Exists(Candidate) Then Return Candidate
+        Next
+        Return Path & " (" & GetUuid() & ")"
+    End Function
+
 #Region "不同类型整合包的安装方法"
 
     'CurseForge

@@ -302,6 +302,13 @@ Public Module ModMinecraft
         ''' 显示的版本图标。
         ''' </summary>
         Public Logo As String
+        Public ReadOnly Property LogoPath As String
+            Get
+                If Logo = "" Then Load() '启动页恢复上次选择时只调用了 Check
+                '移动实例后，配置中保存的绝对路径可能失效，因此按当前实例目录查找自定义图标
+                Return If(Logo.EndsWithF("PCL\Logo.png"), PathVersion & "PCL\Logo.png", Logo)
+            End Get
+        End Property
         ''' <summary>
         ''' 是否为收藏的版本。
         ''' </summary>
