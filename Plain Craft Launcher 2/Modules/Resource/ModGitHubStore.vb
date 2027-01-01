@@ -51,18 +51,27 @@ Public Module ModGitHubStore
         Dim Req As HttpWebRequest = DirectCast(WebRequest.Create(Url), HttpWebRequest)
         Req.Method = "GET"
         Req.UserAgent = "PCL-ResourceCenter"
-        Req.Accept = "application/vnd.github+json"
-        Req.Timeout = 15000
-        Req.ReadWriteTimeout = 20000
+        Req.Accept = If(UseAuth, "application/vnd.github+json", "*/*")
+        Req.Timeout = 10000
+        Req.ReadWriteTimeout = 15000
         If UseAuth Then
             Dim Token As String = GetToken()
             If Token <> "" Then Req.Headers.Add("Authorization", "Bearer " & Token)
         End If
-        Using Resp As HttpWebResponse = DirectCast(Req.GetResponse(), HttpWebResponse)
-            Using Reader As New StreamReader(Resp.GetResponseStream(), Encoding.UTF8)
-                Return Reader.ReadToEnd()
+        Try
+            Using Resp As HttpWebResponse = DirectCast(Req.GetResponse(), HttpWebResponse)
+                Using Reader As New StreamReader(Resp.GetResponseStream(), Encoding.UTF8)
+                    Return Reader.ReadToEnd()
+                End Using
             End Using
-        End Using
+        Catch ex As WebException
+            Dim Resp = TryCast(ex.Response, HttpWebResponse)
+            If UseAuth AndAlso Resp IsNot Nothing AndAlso
+               (Resp.StatusCode = HttpStatusCode.Unauthorized OrElse Resp.StatusCode = HttpStatusCode.Forbidden) Then
+                Return HttpGet(Url, False)
+            End If
+            Throw
+        End Try
     End Function
 
     Private Function FolderToType(Folder As String) As ResourceTypes
@@ -97,12 +106,13 @@ Public Module ModGitHubStore
     End Function
 
     Private Function BuildItem(Folder As String, FileName As String, FileSize As Long, Meta As JObject) As StoreItem
+        Dim RawUrl As String = $"https://raw.githubusercontent.com/{StoreRepo}/{StoreBranch}/{Folder}/{Uri.EscapeDataString(FileName)}"
         Dim Item As New StoreItem With {
             .Folder = Folder,
             .FileName = FileName,
             .FileSize = FileSize,
             .Meta = Meta,
-            .RawUrl = $"https://raw.githubusercontent.com/{StoreRepo}/{StoreBranch}/{Folder}/{Uri.EscapeDataString(FileName)}"
+            .RawUrl = RawUrl
         }
         Dim Name As String = If(Meta?("name")?.ToString, "").Trim()
         If Name = "" Then Name = Path.GetFileNameWithoutExtension(FileName)
@@ -158,7 +168,7 @@ Public Module ModGitHubStore
             .ModLoaders = Loaders,
             .ReleaseType = ResourceVersion.ReleaseTypes.Release,
             .FileName = FileName,
-            .DownloadUrls = New List(Of String) From {Item.RawUrl},
+            .DownloadUrls = New List(Of String) From {"https://gh-proxy.com/" & RawUrl, "https://ghproxy.net/" & RawUrl, RawUrl},
             .Size = If(FileSize > Integer.MaxValue, Integer.MaxValue, CInt(FileSize)),
             .Hash = Nothing
         }
@@ -185,11 +195,27 @@ Public Module ModGitHubStore
                         Dim Size As Long = If(Token("size")?.ToObject(Of Long), 0)
                         Dim Meta As JObject = Nothing
                         Try
-                            Dim MetaUrl As String = $"https://raw.githubusercontent.com/{StoreRepo}/{StoreBranch}/{Folder}/{Uri.EscapeDataString(Name)}.info.json"
-                            Meta = JObject.Parse(HttpGet(MetaUrl, False))
+                            '优先走 GitHub API 获取信息文件（国内直连 raw 可能超时），失败再按 raw/镜像顺序重试
+                            Dim ApiUrl As String = $"https://api.github.com/repos/{StoreRepo}/contents/{Folder}/{Uri.EscapeDataString(Name)}.info.json?ref={StoreBranch}"
+                            Dim ApiText As String = HttpGet(ApiUrl)
+                            Dim ApiObj As JObject = JObject.Parse(ApiText)
+                            If ApiObj("content") IsNot Nothing Then
+                                Dim B64 As String = ApiObj("content").ToString.Replace(vbLf, "").Replace(vbCr, "")
+                                Meta = JObject.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(B64)))
+                            End If
                         Catch ex As Exception
                             Logger.Warn(ex, $"读取 GitHub 资源信息失败：{Folder}/{Name}")
                         End Try
+                        If Meta Is Nothing Then
+                            Dim RawMeta As String = $"https://raw.githubusercontent.com/{StoreRepo}/{StoreBranch}/{Folder}/{Uri.EscapeDataString(Name)}.info.json"
+                            For Each MetaUrl As String In {"https://gh-proxy.com/" & RawMeta, "https://ghproxy.net/" & RawMeta, RawMeta}
+                                Try
+                                    Meta = JObject.Parse(HttpGet(MetaUrl, False))
+                                    Exit For
+                                Catch
+                                End Try
+                            Next
+                        End If
                         If Meta Is Nothing Then Meta = New JObject From {{"name", Path.GetFileNameWithoutExtension(Name)}}
                         Items.Add(BuildItem(Folder, Name, Size, Meta))
                     Next
