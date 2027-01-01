@@ -22,8 +22,9 @@ Public Class ResourceSearcher
         ''' </summary>
         Public ReadOnly Property CanContinue As Boolean
             Get
-                Return Storage.CurseForgeTotal = -1 OrElse Storage.ModrinthTotal = -1 OrElse
-                    Storage.CurseForgeOffset < Storage.CurseForgeTotal OrElse Storage.ModrinthOffset < Storage.ModrinthTotal
+                Return Storage.CurseForgeTotal = -1 OrElse Storage.ModrinthTotal = -1 OrElse Storage.GitHubTotal = -1 OrElse
+                    Storage.CurseForgeOffset < Storage.CurseForgeTotal OrElse Storage.ModrinthOffset < Storage.ModrinthTotal OrElse
+                    Storage.GitHubOffset < Storage.GitHubTotal
             End Get
         End Property
 
@@ -160,6 +161,9 @@ Public Class ResourceSearcher
         Public ModrinthOffset As Integer = 0
         Public ModrinthTotal As Integer = -1
 
+        Public GitHubOffset As Integer = 0
+        Public GitHubTotal As Integer = -1
+
         '结果列表
 
         ''' <summary>
@@ -235,8 +239,10 @@ Public Class ResourceSearcher
 
 #Region "前置检查"
 
+        Dim WantGitHub As Boolean = Request.Sources.HasFlagF(ResourcePlatforms.GitHub) AndAlso Request.Type <> ResourceTypes.Map
         If Not Request.Sources.HasFlagF(ResourcePlatforms.CurseForge) OrElse (Request.Tags.Any AndAlso Not Request.CurseForgeTags.Any) Then Storage.CurseForgeTotal = 0
         If Request.Type = ResourceTypes.Map OrElse Not Request.Sources.HasFlagF(ResourcePlatforms.Modrinth) OrElse (Request.Tags.Any AndAlso Not Request.ModrinthTags.Any) Then Storage.ModrinthTotal = 0
+        If Not WantGitHub Then Storage.GitHubTotal = 0
         If Storage.Results.Count >= Request.TargetResultCount Then
             Logger.Info($"已有 {Storage.Results.Count} 个结果，多于所需的 {Request.TargetResultCount} 个结果，结束处理")
             Return
@@ -466,6 +472,26 @@ NextPage:
                 End Sub, "Modrinth Get"))
             End If
 
+            'GitHub 资源中心搜索（一次取回全部上传资源，不分页）
+            If WantGitHub AndAlso Storage.GitHubOffset < Storage.GitHubTotal Then
+                WorkThreads.Add(RunInNewThread(
+                Sub()
+                    Try
+                        Dim ProjectList = ModGitHubStore.SearchProjects(Request)
+                        ProjectList.ForEach(Sub(p) SearchResults.Add(p))
+                        Storage.GitHubOffset = ProjectList.Count
+                        Storage.GitHubTotal = ProjectList.Count
+                    Catch ex As Exception
+                        If ex.IsCanceled Then Return
+                        Logger.Warn(ex, "GitHub 资源中心搜索失败")
+                        Storage.GitHubOffset = 0
+                        Storage.GitHubTotal = 0
+                        Errors.Add((ex, ResourcePlatforms.GitHub))
+                    End Try
+                    If Task.Progress < 0.65 Then Task.Progress = Math.Min(0.65, Task.Progress + 0.15)
+                End Sub, "GitHub Search"))
+            End If
+
             '等待线程结束
             For Each Thread In WorkThreads
                 Thread.Join()
@@ -531,6 +557,10 @@ NextPage:
                     Storage.ErrorMessage =
                         $"无法连接到 CurseForge，所以目前仅显示了来自 Modrinth 的内容，搜索结果可能不全。{vbCrLf}" &
                         If(Environment.OSVersion.Version.Major < 10, "CurseForge 官方已终止对老版本 Windows 的支持，需要升级 Windows 才能恢复。", "请稍后再试，或使用 VPN 改善网络环境。")
+                ElseIf Errors.Any(Function(e) e.Source = ResourcePlatforms.GitHub) Then
+                    Storage.ErrorMessage =
+                        $"无法连接到 GitHub 资源中心，所以目前仅显示了来自其他来源的内容，搜索结果可能不全。{vbCrLf}" &
+                        "请稍后再试，或检查网络环境。"
                 Else
                     Storage.ErrorMessage =
                         $"无法连接到 Modrinth，所以目前仅显示了来自 CurseForge 的内容，搜索结果可能不全。{vbCrLf}" &
@@ -579,6 +609,7 @@ NextPage:
         Dim Scores As New Dictionary(Of ResourceProject, Double) '排序分
         Dim GetDownloadCountMult =
         Function(Project As ResourceProject) As Double
+            If Project.Platform = ResourcePlatforms.GitHub Then Return 1
             Select Case Request.Type
                 Case ResourceTypes.ModPack
                     Return If(Project.Platform = ResourcePlatforms.CurseForge, 1, 4)
@@ -638,6 +669,7 @@ NextPage:
             End If
         Next
         For Each Batch In PendingProject.GroupBy(Function(p) p.Project.Platform)
+            If Batch.Key = ResourcePlatforms.GitHub Then Continue For
             RunInNewThread(
             Sub()
                 Try

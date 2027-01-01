@@ -41,5 +41,11 @@
         </local:MyListItem>
     <local:MyListItem x:Name="ItemServer" IsScaleAnimationEnabled="False" Type="RadioBox" Tag="6" MinPaddingRight="35" Height="36" VerticalAlignment="Top" Title="服务器列表" LogoScale="0.85"
                           Logo="M192 128H832V416H192ZM192 576H832V864H192ZM256 208H352V336H256ZM256 656H352V784H256ZM416 208H576V336H416ZM416 656H576V784H416Z" />
+    <local:MyListItem x:Name="ItemResourcePack" IsScaleAnimationEnabled="False" Type="RadioBox" Tag="7" MinPaddingRight="35" Height="36" VerticalAlignment="Top" Title="资源包管理" LogoScale="0.85"
+                          Logo="F1 M1,3 L7,3 L9,5 L17,5 L17,15 L1,15 Z M2.5,6.5 L2.5,13.5 L15.5,13.5 L15.5,6.5 Z" />
+    <local:MyListItem x:Name="ItemDataPack" IsScaleAnimationEnabled="False" Type="RadioBox" Tag="8" MinPaddingRight="35" Height="36" VerticalAlignment="Top" Title="数据包管理" LogoScale="0.85"
+                          Logo="F1 M2,2 L16,2 L16,16 L2,16 Z M3.5,3.5 L3.5,14.5 L14.5,14.5 L14.5,3.5 Z M5,5 L8.5,5 L8.5,8.5 L5,8.5 Z M9.5,9.5 L13,9.5 L13,13 L9.5,13 Z" />
+    <local:MyListItem x:Name="ItemShader" IsScaleAnimationEnabled="False" Type="RadioBox" Tag="9" MinPaddingRight="35" Height="36" VerticalAlignment="Top" Title="光影管理" LogoScale="0.85"
+                          Logo="F1 M8,1 L15,8 L8,15 L1,8 Z M8,4.2 L11.8,8 L8,11.8 L4.2,8 Z" />
     </StackPanel>
 </local:MyPageLeft>

@@ -221,6 +221,7 @@
     <Compile Include="Modules\Resource\ResourceProject.vb" />
     <Compile Include="Modules\Resource\ResourceVersion.vb" />
     <Compile Include="Modules\Resource\ResourceInstall.vb" />
+    <Compile Include="Modules\Resource\ModGitHubStore.vb" />
     <Compile Include="Modules\Resource\ResourceSearcher.vb" />
     <Compile Include="Modules\Resource\ResourceFetchEngine.vb" />
     <Compile Include="Modules\Minecraft\ModJava.vb" />
@@ -335,6 +336,9 @@
     </Compile>
     <Compile Include="Pages\PageInstance\PageInstanceServer.xaml.vb">
       <DependentUpon>PageInstanceServer.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="Pages\PageInstance\PageInstanceFiles.xaml.vb">
+      <DependentUpon>PageInstanceFiles.xaml</DependentUpon>
     </Compile>
     <Compile Include="Pages\PageInstance\PageInstanceExport.xaml.vb">
       <DependentUpon>PageInstanceExport.xaml</DependentUpon>
@@ -626,6 +630,9 @@
       <Generator>MSBuild:Compile</Generator>
     </Page>
     <Page Include="Pages\PageInstance\PageInstanceServer.xaml">
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Pages\PageInstance\PageInstanceFiles.xaml">
       <SubType>Designer</SubType>
     </Page>
     <Page Include="Pages\PageInstance\PageInstanceExport.xaml">

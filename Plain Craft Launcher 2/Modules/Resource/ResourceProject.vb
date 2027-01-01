@@ -410,6 +410,8 @@ Public Class ResourceProject
             Return Cached
         ElseIf Platform = ResourcePlatforms.CurseForge Then 'CurseForge
             Return New ResourceProject(DlModRequest("https://api.curseforge.com/v1/mods/" & ProjectId)("data"))
+        ElseIf Platform = ResourcePlatforms.GitHub Then
+            Return ModGitHubStore.GetProject(ProjectId)
         Else 'Modrinth
             Return New ResourceProject(DlModRequest("https://api.modrinth.com/v2/project/" & ProjectId))
         End If
@@ -430,6 +432,12 @@ Public Class ResourceProject
             End If
         Next
         If Not MissingProjectIds.Any() Then Return
+        If Platform = ResourcePlatforms.GitHub Then
+            For Each ProjectId In MissingProjectIds
+                Yield ModGitHubStore.GetProject(ProjectId)
+            Next
+            Return
+        End If
         '联网获取剩余的工程对象
         Dim Projects As JArray
         If Platform.HasFlagF(ResourcePlatforms.CurseForge) Then

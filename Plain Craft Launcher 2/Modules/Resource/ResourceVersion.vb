@@ -241,6 +241,10 @@ Public Class ResourceVersion
         If Not Platform.Flags.IsSingle Then Throw New ArgumentException($"必须指定单一平台，当前值为 {Platform}")
         '获取项目对象的文件列表
         Dim Result = ProjectFilesCache.GetOrDefault(ProjectId)
+        If Result Is Nothing AndAlso Platform = ResourcePlatforms.GitHub Then
+            Result = ModGitHubStore.GetVersions(ProjectId)
+            ProjectFilesCache(ProjectId) = Result
+        End If
         If Result Is Nothing Then
             Dim TargetProject = ResourceProject.FromProjectId(ProjectId, Platform)
             Logger.Info($"开始获取项目版本列表：{ProjectId}")
@@ -269,7 +273,7 @@ Public Class ResourceVersion
                 DistinctBy(Function(a) a.Id).ToList 'CurseForge 可能会重复返回相同项（#1330）
             ProjectFilesCache(ProjectId) = Result
         End If
-        If Not LoadDependencies Then Return Result
+        If Not LoadDependencies OrElse Platform = ResourcePlatforms.GitHub Then Return Result
         '详情页不显示 Fabric API、Quilt API 和项目本身
         Dim Dependencies = Result.SelectMany(Function(f) f.Required.Keys).
             Except(If(Platform = ResourcePlatforms.CurseForge, {"306612", "634179", ProjectId}, {"P7dR8mSH", "qvIfYCYJ", ProjectId})).ToList

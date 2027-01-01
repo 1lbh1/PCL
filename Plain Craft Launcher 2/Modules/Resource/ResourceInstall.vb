@@ -375,7 +375,7 @@ Friend Class ResourceTransfer
             If Item.Project.Platform = ResourcePlatforms.Modrinth Then
                 Entry.ModrinthId = Item.Project.Id
                 Entry.RequiredVersions = Item.Selected.Required.Where(Function(d) d.Value <> "").ToDictionary(Function(d) d.Key, Function(d) d.Value)
-            Else
+            ElseIf Item.Project.Platform = ResourcePlatforms.CurseForge Then
                 Entry.CurseForgeId = Item.Project.Id
             End If
             '手选旧版后，仍可从同一加载器的文件中找到更新

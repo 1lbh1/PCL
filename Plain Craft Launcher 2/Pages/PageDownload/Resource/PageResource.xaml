@@ -66,9 +66,10 @@
                         <local:MyMenuItem Header="LiteLoader" />
                     </local:ResourceFilter>
                     <local:ResourceFilter x:Name="FilterTag" Grid.Column="5" Title="标签" />
-                    <local:ResourceFilter x:Name="FilterSource" Grid.Column="6" Title="来源" Margin="0,0,0,10" AllMeansAny="True">
+                    <local:ResourceFilter x:Name="FilterSource" Grid.Column="6" Title="来源" Margin="0,0,0,10">
                         <local:MyMenuItem Header="CurseForge" />
                         <local:MyMenuItem Header="Modrinth" />
+                        <local:MyMenuItem Header="GitHub" />
                     </local:ResourceFilter>
                 </Grid>
             </DockPanel>

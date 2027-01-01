@@ -374,8 +374,6 @@ Public Class PageResource
     Private Sub FilterClosing() Handles PanFilterMenu.Closing
         Dim Group = DirectCast(PanOptions.DataContext, ResourceFilter)
         Group.SetMenuOpen(False)
-        '来源全选时不限来源，关闭菜单前保留勾选，方便继续调整
-        If Group Is FilterSource AndAlso FilterSource.Options.All(Function(o) o.IsChecked) Then FilterSource.ClearSelection()
     End Sub
     Private Function PinVersion(Value As String) As MyMenuItem
         Dim Options = FilterVersion.Options

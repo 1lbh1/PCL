@@ -372,6 +372,12 @@ Public Class PageOtherStore
 
     Private Sub RefreshList()
         Try
+            '刷新/上传后先清空旧列表，明确显示正在加载，避免看起来像卡住或内容凭空消失
+            RunInUi(Sub()
+                        PanList.Children.Clear()
+                        LabListEmpty.Text = "正在加载……"
+                        LabListEmpty.Visibility = Visibility.Visible
+                    End Sub)
             Dim Items As New List(Of StoreItem)
             For Each Folder As String In {"mods", "modpacks", "datapacks", "resourcepacks", "shaders"}
                 Try
@@ -405,7 +411,12 @@ Public Class PageOtherStore
             Next
             RunInUi(Sub()
                         PanList.Children.Clear()
-                        LabListEmpty.Visibility = If(Items.Count = 0, Visibility.Visible, Visibility.Collapsed)
+                        If Items.Count = 0 Then
+                            LabListEmpty.Text = "未找到你上传的资源"
+                            LabListEmpty.Visibility = Visibility.Visible
+                        Else
+                            LabListEmpty.Visibility = Visibility.Collapsed
+                        End If
                         For Each It As StoreItem In Items
                             Dim Row As New Grid
                             Row.ColumnDefinitions.Add(New ColumnDefinition With {.Width = New GridLength(1, GridUnitType.Star)})
@@ -445,6 +456,11 @@ Public Class PageOtherStore
                     End Sub)
         Catch ex As Exception
             Logger.Warn(ex, "刷新资源列表失败")
+            RunInUi(Sub()
+                        PanList.Children.Clear()
+                        LabListEmpty.Text = "加载失败：" & ex.Message
+                        LabListEmpty.Visibility = Visibility.Visible
+                    End Sub)
         End Try
     End Sub
 

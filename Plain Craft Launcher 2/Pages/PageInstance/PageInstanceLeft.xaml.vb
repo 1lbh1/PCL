@@ -30,7 +30,7 @@
     ''' <summary>
     ''' 勾选事件改变页面。
     ''' </summary>
-    Private Sub PageCheck(sender As FrameworkElement, e As RouteEventArgs) Handles ItemOverall.Check, ItemMod.Check, ItemModDisabled.Check, ItemSetup.Check, ItemModify.Check, ItemExport.Check, ItemServer.Check
+    Private Sub PageCheck(sender As FrameworkElement, e As RouteEventArgs) Handles ItemOverall.Check, ItemMod.Check, ItemModDisabled.Check, ItemSetup.Check, ItemModify.Check, ItemExport.Check, ItemServer.Check, ItemResourcePack.Check, ItemDataPack.Check, ItemShader.Check
         '尚未初始化控件属性时，sender.Tag 为 Nothing，会导致切换到页面 0
         '若使用 IsLoaded，则会导致模拟点击不被执行（模拟点击切换页面时，控件的 IsLoaded 为 False）
         If sender.Tag IsNot Nothing Then PageChange(Val(sender.Tag))
@@ -57,6 +57,14 @@
             Case FormMain.PageSubType.InstanceServer
                 If FrmInstanceServer Is Nothing Then FrmInstanceServer = New PageInstanceServer
                 Return FrmInstanceServer
+            Case FormMain.PageSubType.InstanceResourcePack, FormMain.PageSubType.InstanceDataPack, FormMain.PageSubType.InstanceShader
+                If FrmInstanceFiles Is Nothing Then FrmInstanceFiles = New PageInstanceFiles
+                Select Case ID
+                    Case FormMain.PageSubType.InstanceResourcePack : FrmInstanceFiles.Kind = ResourceTypes.ResourcePack
+                    Case FormMain.PageSubType.InstanceDataPack : FrmInstanceFiles.Kind = ResourceTypes.DataPack
+                    Case Else : FrmInstanceFiles.Kind = ResourceTypes.Shader
+                End Select
+                Return FrmInstanceFiles
             Case FormMain.PageSubType.InstanceModify
                 If FrmDownloadModify Is Nothing Then FrmDownloadModify = New PageDownloadModify
                 Return FrmDownloadModify
@@ -127,6 +135,15 @@
             Case FormMain.PageSubType.InstanceModify
                 FrmDownloadModify?.PageLoaderRestart()
                 ItemModify.Checked = True
+            Case FormMain.PageSubType.InstanceResourcePack
+                FrmInstanceFiles?.Reload()
+                ItemResourcePack.Checked = True
+            Case FormMain.PageSubType.InstanceDataPack
+                FrmInstanceFiles?.Reload()
+                ItemDataPack.Checked = True
+            Case FormMain.PageSubType.InstanceShader
+                FrmInstanceFiles?.Reload()
+                ItemShader.Checked = True
         End Select
     End Sub
 
